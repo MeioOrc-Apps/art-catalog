@@ -29,6 +29,7 @@ class ArtistSummary(BaseModel):
     canonical_name: str
     last_searched_at: datetime | None = None
     sync_status: str = "ready"
+    sync_error: str | None = None
     
     model_config = {"from_attributes": True}
 
@@ -59,6 +60,7 @@ class ArtistOut(BaseModel):
     bio_short: str | None = None
     last_searched_at: datetime | None = None
     sync_status: str = "ready"
+    sync_error: str | None = None
     created_at: datetime
     artworks: list[ArtworkOut] = []
 
@@ -72,6 +74,7 @@ class ArtistOutPaginated(BaseModel):
     bio_short: str | None = None
     last_searched_at: datetime | None = None
     sync_status: str = "ready"
+    sync_error: str | None = None
     created_at: datetime
     artworks: list[ArtworkOut] = []
     total: int = 0

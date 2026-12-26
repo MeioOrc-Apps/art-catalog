@@ -1,186 +1,190 @@
-"""Tests for BraveProvider, focusing on the pagination logic."""
+"""Tests for BraveProvider — verifies valid API params, query variants, ranking, retries, and errors."""
 import httpx
 import pytest
 import respx
 
+from src.search.base import ProviderError
+from src.search.providers.brave import BraveProvider
 
-def _make_results(prefix: str, count: int, query: str = "monet art") -> list[dict]:
-    """Build fake Brave API result objects that pass the keyword filter."""
-    return [
-        {
-            "title": f"{query} work {i}",
-            "url": f"https://page.example/{prefix}/{i}",
+BRAVE_URL = "https://api.search.brave.com/res/v1/images/search"
+
+
+def _make_results(
+    prefix: str,
+    count: int,
+    artist: str = "Ludovic Dubois",
+    with_thumb: bool = True,
+) -> list[dict]:
+    items = []
+    for i in range(count):
+        entry: dict = {
+            "title": f"{artist} Artwork {i}",
+            "url": f"https://gallery.example/{prefix}/{i}",
             "properties": {
                 "url": f"https://img.example/{prefix}/{i}.jpg",
-                "width": 1200,
-                "height": 900,
+                "width": 1400,
+                "height": 1000,
             },
         }
-        for i in range(count)
-    ]
+        if with_thumb:
+            entry["thumbnail"] = {"src": f"https://imgs.search.brave.com/{prefix}/{i}.jpg"}
+        items.append(entry)
+    return items
 
 
 @pytest.mark.asyncio
-class TestBraveProviderPagination:
-    """BraveProvider should issue multiple requests when limit > page capacity."""
-
-    async def test_single_page_for_small_limit(self):
-        from src.search.providers.brave import BraveProvider
-
-        provider = BraveProvider("fake-key")
-        raw = _make_results("p0", 60)
+class TestBraveProviderParamsAndQueries:
+    async def test_sends_only_valid_brave_params_and_no_artstation(self):
+        provider = BraveProvider("fake-key", request_delay=0)
+        raw = _make_results("ld", 30, artist="Ludovic Dubois")
 
         with respx.mock(assert_all_called=False) as mock:
-            route = mock.get("https://api.search.brave.com/res/v1/images/search").mock(
+            route = mock.get(BRAVE_URL).mock(
                 return_value=httpx.Response(200, json={"results": raw})
             )
+            results = await provider.search("Ludovic Dubois", limit=20)
 
-            results = await provider.search("monet art", limit=30)
-
-        assert len(results) == 30
-        # Only one HTTP call needed for limit=30
-        assert route.called
+        assert len(results) == 20
         assert len(route.calls) == 1
+        req = route.calls[0].request
+        assert "offset" not in req.url.params
+        assert "size" not in req.url.params
+        assert "+artstation" not in req.url.params.get("q", "")
+        assert req.url.params.get("safesearch") == "off"
+        assert req.url.params.get("spellcheck") == "true"
+        assert int(req.url.params.get("count", "0")) >= 60
+        assert results[0].fallback_image_url == "https://imgs.search.brave.com/ld/0.jpg"
 
-    async def test_multiple_pages_for_large_limit(self):
-        from src.search.providers.brave import BraveProvider
+    async def test_spellcheck_returns_none_to_save_quota(self):
+        provider = BraveProvider("fake-key", request_delay=0)
+        with respx.mock(assert_all_called=True) as mock:
+            # Nenhuma chamada HTTP deve ser feita
+            result = await provider.spellcheck("Ludovic Dubois")
+            assert result is None
+            assert len(mock.calls) == 0
 
-        provider = BraveProvider("fake-key")
-        page0 = _make_results("p0", 100)
-        page1 = _make_results("p1", 100)
-
-        call_count = 0
-
-        def response_handler(request: httpx.Request) -> httpx.Response:
-            nonlocal call_count
-            call_count += 1
-            offset = int(request.url.params.get("offset", 0))
-            data = page1 if offset > 0 else page0
-            return httpx.Response(200, json={"results": data})
+    async def test_ranks_results_with_accents_and_keeps_generic_titles(self):
+        provider = BraveProvider("fake-key", request_delay=0)
+        raw = [
+            {
+                "title": "Untitled",
+                "url": "https://cdn.example/gallery/1",
+                "properties": {"url": "https://cdn.example/img/hash123.jpg", "width": 1200, "height": 900},
+            },
+            {
+                "title": "Obra de Dubois em exposição",
+                "url": "https://museu.example/1",
+                "properties": {"url": "https://museu.example/img/2.jpg", "width": 1200, "height": 900},
+            },
+            {
+                "title": "Ludóvic Dubois — Pintura",
+                "url": "https://galeria.example/ludovic",
+                "properties": {"url": "https://galeria.example/img/3.jpg", "width": 1600, "height": 1200},
+            },
+            {
+                "title": "Icon",
+                "url": "https://galeria.example/icon",
+                "properties": {"url": "https://galeria.example/favicon.svg", "width": 32, "height": 32},
+            },
+            {
+                "title": "Tiny thumb",
+                "url": "https://galeria.example/tiny",
+                "properties": {"url": "https://galeria.example/img/tiny.jpg", "width": 200, "height": 150},
+            },
+        ]
 
         with respx.mock(assert_all_called=False) as mock:
-            mock.get("https://api.search.brave.com/res/v1/images/search").mock(
-                side_effect=response_handler
-            )
+            mock.get(BRAVE_URL).mock(return_value=httpx.Response(200, json={"results": raw}))
+            results = await provider.search("Ludovic Dubois", limit=10)
 
-            results = await provider.search("monet art", limit=120)
+        assert [r.image_url for r in results] == [
+            "https://galeria.example/img/3.jpg",  # Tier 1 (accent-normalized full match)
+            "https://museu.example/img/2.jpg",    # Tier 2 (partial token match)
+            "https://cdn.example/img/hash123.jpg",  # Tier 3 (generic title kept)
+        ]
 
-        assert len(results) == 120
-        # Should have made at least 2 calls to collect 120 items
-        assert call_count >= 2
-
-    async def test_stops_when_provider_has_no_more_results(self):
-        from src.search.providers.brave import BraveProvider
-
-        provider = BraveProvider("fake-key")
-        # Brave returns only 40 items — less than limit=100
-        raw = _make_results("p0", 40)
-
-        with respx.mock(assert_all_called=False) as mock:
-            route = mock.get("https://api.search.brave.com/res/v1/images/search").mock(
-                return_value=httpx.Response(200, json={"results": raw})
-            )
-
-            results = await provider.search("monet art", limit=100)
-
-        # Should return whatever Brave gave us, not fail or hang
-        assert len(results) == 40
-        assert route.called
-        assert len(route.calls) == 1
-
-    async def test_empty_page_stops_pagination(self):
-        from src.search.providers.brave import BraveProvider
-
-        provider = BraveProvider("fake-key")
-        page0 = _make_results("p0", 100)
-        page_empty: list = []
-
-        responses = iter([page0, page_empty])
+    async def test_uses_multiple_variants_when_first_has_few_results(self):
+        provider = BraveProvider("fake-key", request_delay=0)
+        page_a = _make_results("a", 5, artist="Ludovic Dubois")
+        page_b = _make_results("b", 10, artist="Ludovic Dubois")
+        responses = iter([page_a, page_b, []])
 
         def handler(_: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"results": next(responses)})
 
         with respx.mock(assert_all_called=False) as mock:
-            route = mock.get("https://api.search.brave.com/res/v1/images/search").mock(
-                side_effect=handler
-            )
+            route = mock.get(BRAVE_URL).mock(side_effect=handler)
+            results = await provider.search("Ludovic Dubois", limit=12)
 
-            results = await provider.search("monet art", limit=150)
+        assert len(results) == 12
+        assert len(route.calls) == 2
 
-        # Gets page0 results, then sees empty page and stops
-        assert len(results) <= 100
-        assert route.called
-
-    async def test_http_error_on_second_page_returns_partial(self):
-        from src.search.providers.brave import BraveProvider
-
-        provider = BraveProvider("fake-key")
-        page0 = _make_results("p0", 100)
-
-        call_count = 0
-
-        def handler(_: httpx.Request) -> httpx.Response:
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                return httpx.Response(200, json={"results": page0})
-            return httpx.Response(429, json={"error": "rate limited"})
-
-        with respx.mock(assert_all_called=False) as mock:
-            mock.get("https://api.search.brave.com/res/v1/images/search").mock(
-                side_effect=handler
-            )
-
-            results = await provider.search("monet art", limit=150)
-
-        # Should gracefully return what it got from page 0
-        assert len(results) > 0
-        assert len(results) <= 100
-
-    async def test_dedup_across_pages(self):
-        from src.search.providers.brave import BraveProvider
-
-        provider = BraveProvider("fake-key")
-        # Same URLs on both pages
-        page0 = _make_results("shared", 50)
-        page1 = _make_results("shared", 50)  # exact same image_urls
-
-        responses = iter([page0, page1])
+    async def test_dedups_across_query_variants(self):
+        provider = BraveProvider("fake-key", request_delay=0)
+        shared = _make_results("shared", 5, artist="Monet")
+        responses = iter([shared, shared, shared])
 
         def handler(_: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"results": next(responses)})
 
         with respx.mock(assert_all_called=False) as mock:
-            mock.get("https://api.search.brave.com/res/v1/images/search").mock(
-                side_effect=handler
-            )
-
-            results = await provider.search("monet art", limit=80)
+            mock.get(BRAVE_URL).mock(side_effect=handler)
+            results = await provider.search("Monet", limit=20)
 
         urls = [r.image_url for r in results]
-        assert len(urls) == len(set(urls)), "duplicate URLs must be filtered"
+        assert len(urls) == 5
+        assert len(urls) == len(set(urls))
 
-    async def test_max_limit_200(self):
-        from src.search.providers.brave import BraveProvider
 
-        provider = BraveProvider("fake-key")
+@pytest.mark.asyncio
+class TestBraveProviderRetriesAndErrors:
+    async def test_retries_on_429_and_succeeds(self):
+        provider = BraveProvider("fake-key", request_delay=0)
+        raw = _make_results("ok", 5, artist="Egon Schiele")
+        calls = 0
 
-        call_count = 0
-
-        def handler(request: httpx.Request) -> httpx.Response:
-            nonlocal call_count
-            call_count += 1
-            offset = int(request.url.params.get("offset", 0))
-            # Each page has 100 unique items
-            raw = _make_results(f"page{offset}", 100)
+        def handler(_: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return httpx.Response(429, headers={"Retry-After": "0"})
             return httpx.Response(200, json={"results": raw})
 
         with respx.mock(assert_all_called=False) as mock:
-            mock.get("https://api.search.brave.com/res/v1/images/search").mock(
-                side_effect=handler
-            )
+            mock.get(BRAVE_URL).mock(side_effect=handler)
+            results = await provider.search("Egon Schiele", limit=5)
 
-            results = await provider.search("monet art", limit=200)
+        assert len(results) == 5
+        assert calls == 2
 
-        assert len(results) == 200
-        assert call_count >= 2
+    async def test_raises_provider_error_on_401(self):
+        provider = BraveProvider("bad-key", request_delay=0)
+        with respx.mock(assert_all_called=False) as mock:
+            mock.get(BRAVE_URL).mock(return_value=httpx.Response(401, text="Unauthorized"))
+            with pytest.raises(ProviderError, match="BRAVE_API_KEY"):
+                await provider.search("Ludovic Dubois", limit=10)
+
+    async def test_raises_provider_error_on_422(self):
+        provider = BraveProvider("fake-key", request_delay=0)
+        with respx.mock(assert_all_called=False) as mock:
+            mock.get(BRAVE_URL).mock(return_value=httpx.Response(422, text="Invalid param"))
+            with pytest.raises(ProviderError, match="parâmetros"):
+                await provider.search("Ludovic Dubois", limit=10)
+
+    async def test_returns_partial_results_if_later_variant_hits_429(self):
+        provider = BraveProvider("fake-key", request_delay=0)
+        raw = _make_results("partial", 4, artist="Ludovic Dubois")
+        calls = 0
+
+        def handler(_: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return httpx.Response(200, json={"results": raw})
+            return httpx.Response(429)
+
+        with respx.mock(assert_all_called=False) as mock:
+            mock.get(BRAVE_URL).mock(side_effect=handler)
+            results = await provider.search("Ludovic Dubois", limit=10)
+
+        assert len(results) == 4

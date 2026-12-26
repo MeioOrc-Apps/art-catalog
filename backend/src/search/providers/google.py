@@ -15,13 +15,13 @@ class GoogleCSEProvider(ImageSearchProvider):
         self._key = api_key
         self._cx = cx
 
-    async def search(self, query: str, limit: int = 30) -> list[ImageResult]:
+    async def search(self, query: str, limit: int = 30, start_offset: int = 0) -> list[ImageResult]:
         items: list[ImageResult] = []
         seen_urls: set[str] = set()
         
         # Google CSE only returns up to 10 results per page, max 100 results total
         # We need to paginate to get up to `limit` results
-        start = 1
+        start = min(max(1 + start_offset, 1), 91)
         
         async with httpx.AsyncClient(timeout=15) as client:
             while len(items) < limit and start <= 91:

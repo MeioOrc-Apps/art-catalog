@@ -1,10 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, LayoutGrid, Maximize, Bookmark, Plus, Compass, FolderOpen, ShieldAlert, LogOut, ZoomIn, ZoomOut, Maximize2, Download, Loader2 } from 'lucide-react'
+import { ArrowLeft, LayoutGrid, Maximize, Compass, FolderOpen, ShieldAlert, LogOut, ZoomIn, ZoomOut, Maximize2, Download, Loader2 } from 'lucide-react'
 import { listCollections, addToCollection, removeFromCollection, createCollection } from '@/api/artworks'
 import Gallery from '@/components/Gallery'
 import Lightbox from '@/components/Lightbox'
 import Moodboard, { type MoodboardHandle, MIN_ZOOM, MAX_ZOOM } from '@/components/Moodboard'
+import CollectionModal from '@/components/CollectionModal'
 import { useState, useCallback, useRef } from 'react'
 import type { Artwork } from '@/types/artwork'
 import ConfirmDialog from '@/components/ConfirmDialog'
@@ -20,7 +21,7 @@ export default function CollectionDetailPage() {
   const [viewMode, setViewMode] = useState<'gallery' | 'moodboard'>('gallery')
   const [collectionTarget, setCollectionTarget] = useState<Artwork | null>(null)
   const moodboardRef = useRef<MoodboardHandle>(null)
-  const [newColName, setNewColName] = useState('')
+  const [moodboardState, setMoodboardState] = useState({ zoom: 1, isExporting: false })
   const [errorAlert, setErrorAlert] = useState<string | null>(null)
 
   const { data: collections = [], isLoading } = useQuery({
@@ -57,7 +58,9 @@ export default function CollectionDetailPage() {
       if (collectionTarget) {
         addColMutation.mutate({ colId: col.id, artworkId: collectionTarget.id })
       }
-      setNewColName('')
+    },
+    onError: (error) => {
+      setErrorAlert('Erro ao criar coleção: ' + (error as Error).message)
     },
   })
 
@@ -68,6 +71,9 @@ export default function CollectionDetailPage() {
       .map((it) => it.artwork!) ?? []
 
   const handleClick = useCallback((_a: Artwork, i: number) => setLightboxIndex(i), [])
+  const handleMoodboardStateChange = useCallback((state: { zoom: number; isExporting: boolean }) => {
+    setMoodboardState(state)
+  }, [])
 
   return (
     <div className="min-h-[100dvh] bg-background">
@@ -178,60 +184,93 @@ export default function CollectionDetailPage() {
               {/* Zoom controls — only in moodboard mode */}
               {viewMode === 'moodboard' && (
                 <div className="flex items-center gap-0.5 bg-card border border-border/40 rounded-sm p-0.5">
-                  <button type="button" onClick={() => moodboardRef.current?.zoomOut()}
-                    disabled={(moodboardRef.current?.zoom ?? 1) <= MIN_ZOOM}
+                  <button
+                    type="button"
+                    onClick={() => moodboardRef.current?.zoomOut()}
+                    disabled={moodboardState.zoom <= MIN_ZOOM}
                     className="p-1.5 rounded-sm text-muted-foreground hover:text-foreground disabled:opacity-30 transition-colors"
-                    title="Afastar (−)"><ZoomOut size={14} /></button>
-                  <button type="button" onClick={() => moodboardRef.current?.setZoom(1)}
-                    className="px-2 py-1 text-xs font-mono text-muted-foreground hover:text-foreground transition-colors min-w-[3rem] text-center"
-                    title="Resetar zoom">
-                    {Math.round((moodboardRef.current?.zoom ?? 1) * 100)}%
+                    title="Afastar (−)"
+                  >
+                    <ZoomOut size={14} />
                   </button>
-                  <button type="button" onClick={() => moodboardRef.current?.zoomIn()}
-                    disabled={(moodboardRef.current?.zoom ?? 1) >= MAX_ZOOM}
+                  <button
+                    type="button"
+                    onClick={() => moodboardRef.current?.setZoom(1)}
+                    className="px-2 py-1 text-xs font-mono text-muted-foreground hover:text-foreground transition-colors min-w-[3rem] text-center"
+                    title="Resetar zoom"
+                  >
+                    {Math.round(moodboardState.zoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => moodboardRef.current?.zoomIn()}
+                    disabled={moodboardState.zoom >= MAX_ZOOM}
                     className="p-1.5 rounded-sm text-muted-foreground hover:text-foreground disabled:opacity-30 transition-colors"
-                    title="Aproximar (+)"><ZoomIn size={14} /></button>
+                    title="Aproximar (+)"
+                  >
+                    <ZoomIn size={14} />
+                  </button>
                 </div>
               )}
 
               {viewMode === 'moodboard' && (
-                <button type="button" onClick={() => moodboardRef.current?.fitView()}
+                <button
+                  type="button"
+                  onClick={() => moodboardRef.current?.fitView()}
                   className="flex items-center gap-1 px-2 py-1.5 rounded-sm text-xs text-muted-foreground bg-card border border-border/40 hover:text-foreground transition-colors"
-                  title="Encaixar tudo na tela">
+                  title="Encaixar tudo na tela"
+                >
                   <Maximize2 size={13} />
                   <span className="hidden sm:inline">Encaixar</span>
                 </button>
               )}
 
               {viewMode === 'moodboard' && (
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => moodboardRef.current?.exportPng()}
-                  disabled={moodboardRef.current?.isExporting}
+                  disabled={moodboardState.isExporting}
                   className="flex items-center gap-1 px-2 py-1.5 rounded-sm text-xs text-muted-foreground bg-card border border-border/40 hover:text-foreground disabled:opacity-50 transition-colors"
-                  title="Exportar painel como PNG">
-                  {moodboardRef.current?.isExporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
-                  <span className="hidden sm:inline">{moodboardRef.current?.isExporting ? 'Exportando…' : 'Exportar PNG'}</span>
+                  title="Exportar painel como PNG"
+                >
+                  {moodboardState.isExporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                  <span className="hidden sm:inline">{moodboardState.isExporting ? 'Exportando…' : 'Exportar PNG'}</span>
                 </button>
               )}
 
               {/* View toggle */}
               <div className="flex items-center gap-0.5 bg-accent/5 p-0.5 rounded-sm border border-border/40">
-                <button type="button" onClick={() => setViewMode('gallery')}
+                <button
+                  type="button"
+                  onClick={() => setViewMode('gallery')}
                   className={`p-1.5 rounded-sm transition-colors ${viewMode === 'gallery' ? 'bg-background shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
-                  title="Visão em Grade"><LayoutGrid size={15} /></button>
-                <button type="button" onClick={() => setViewMode('moodboard')}
+                  title="Visão em Grade"
+                >
+                  <LayoutGrid size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('moodboard')}
                   className={`p-1.5 rounded-sm transition-colors ${viewMode === 'moodboard' ? 'bg-background shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
-                  title="Painel Livre"><Maximize size={15} /></button>
+                  title="Painel Livre"
+                >
+                  <Maximize size={15} />
+                </button>
               </div>
             </div>
 
             {viewMode === 'gallery' ? (
               <Gallery artworks={artworks} onArtworkClick={handleClick} />
             ) : (
-              <Moodboard ref={moodboardRef} collection={collection} onArtworkClick={(artworkId) => {
-                const idx = artworks.findIndex(a => a.id === artworkId)
-                if (idx >= 0) setLightboxIndex(idx)
-              }} />
+              <Moodboard
+                ref={moodboardRef}
+                collection={collection}
+                onStateChange={handleMoodboardStateChange}
+                onArtworkClick={(artworkId) => {
+                  const idx = artworks.findIndex(a => a.id === artworkId)
+                  if (idx >= 0) setLightboxIndex(idx)
+                }}
+              />
             )}
           </>
         )}
@@ -249,57 +288,22 @@ export default function CollectionDetailPage() {
         }}
       />
 
-      {collectionTarget && (
-        <div className="fixed inset-0 z-[400] flex items-center justify-center bg-background/80 backdrop-blur-sm" onClick={() => setCollectionTarget(null)}>
-          <div className="bg-card border border-border rounded-sm p-5 max-w-sm w-full mx-4 shadow-lg" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-display font-semibold text-lg text-foreground mb-3">Gerenciar coleções</h3>
-            {collections.length > 0 && (
-              <ul className="space-y-1 mb-3 max-h-48 overflow-y-auto">
-                {collections.map((c) => {
-                  const isAlreadyIn = c.items.some(item => item.artwork_id === collectionTarget.id)
-                  return (
-                    <li key={c.id}>
-                      <button 
-                        type="button" 
-                        className={`w-full text-left px-3 py-2 rounded-sm text-base transition-colors flex items-center justify-between ${
-                          isAlreadyIn 
-                            ? 'text-accent bg-accent/10 hover:bg-accent/20' 
-                            : 'text-muted-foreground hover:text-foreground hover:bg-card/50'
-                        }`} 
-                        onClick={() => {
-                          if (isAlreadyIn) {
-                            removeColMutation.mutate({ colId: c.id, artworkId: collectionTarget.id })
-                          } else {
-                            addColMutation.mutate({ colId: c.id, artworkId: collectionTarget.id })
-                          }
-                        }}
-                      >
-                        <div className="flex items-center gap-2">
-                          <Bookmark size={14} className={isAlreadyIn ? 'fill-current' : ''} />
-                          {c.name}
-                        </div>
-                        {isAlreadyIn && <span className="text-xs font-medium">Remover</span>}
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-            <div className="flex gap-2">
-              <input type="text" value={newColName} onChange={(e) => setNewColName(e.target.value)} placeholder="Nova coleção…" className="flex-1 px-3 py-1.5 rounded-sm border border-border bg-card text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-accent" />
-              <button type="button" disabled={!newColName.trim() || createColMutation.isPending} className="shrink-0 px-3 py-1.5 rounded-sm text-base font-medium bg-accent text-primary-foreground hover:bg-accent disabled:opacity-40 transition-colors" onClick={() => createColMutation.mutate(newColName.trim())}>
-                <Plus size={14} />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <CollectionModal
+        artwork={collectionTarget}
+        collections={collections}
+        onClose={() => setCollectionTarget(null)}
+        onAdd={(colId, artworkId) => addColMutation.mutate({ colId, artworkId })}
+        onRemove={(colId, artworkId) => removeColMutation.mutate({ colId, artworkId })}
+        onCreate={(name) => createColMutation.mutate(name)}
+        isCreating={createColMutation.isPending}
+      />
 
       <ConfirmDialog
         open={errorAlert !== null}
         title="Erro"
         message={errorAlert || ''}
         confirmLabel="OK"
+        variant="default"
         onConfirm={() => setErrorAlert(null)}
       />
     </div>

@@ -102,7 +102,7 @@ export async function removeFromCollection(
 export async function updateCollectionItem(
   collectionId: string,
   artworkId: string,
-  payload: Partial<{ x: number; y: number; width: number; height: number; z_index: number; note: string }>,
+  payload: Partial<{ x: number; y: number; width: number; height: number; z_index: number; rotation: number; note: string }>,
 ): Promise<CollectionItem> {
   const { data } = await api.patch<CollectionItem>(
     `/api/collections/${collectionId}/items/${artworkId}`,

@@ -59,8 +59,16 @@ def _set_csrf_cookie(response, token: str) -> None:
 
 
 def _clear_auth_cookies(response) -> None:
-    response.delete_cookie(settings.COOKIE_NAME)
-    response.delete_cookie(f"{settings.COOKIE_NAME}_csrf")
+    response.delete_cookie(
+        settings.COOKIE_NAME,
+        secure=settings.COOKIE_SECURE,
+        samesite=settings.COOKIE_SAMESITE,
+    )
+    response.delete_cookie(
+        f"{settings.COOKIE_NAME}_csrf",
+        secure=settings.COOKIE_SECURE,
+        samesite=settings.COOKIE_SAMESITE,
+    )
 
 
 @router.post("/login")

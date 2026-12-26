@@ -305,6 +305,55 @@ class TestArtworkRepositoryExtended:
             refetched = await repo.get_artist_with_artworks("delete-artwork-artist")
             assert all(a.id != artwork_id for a in refetched.artworks)
 
+    async def test_delete_artwork_preserves_sibling_in_same_bucket(self, db_session: AsyncSession):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            repo = ArtworkRepository(db_session)
+            artist = await repo.get_or_create_artist("Bucket Artist")
+            await db_session.commit()
+
+            bucket = tmp / "bucket-artist" / "ab"
+            bucket.mkdir(parents=True, exist_ok=True)
+            for prefix in ("one", "two"):
+                for variant in ("original", "large", "thumb"):
+                    (bucket / f"{prefix}_{variant}.jpg").write_bytes(b"img")
+
+            pi1 = ProcessedImage(
+                image_original="bucket-artist/ab/one_original.jpg",
+                image_large="bucket-artist/ab/one_large.jpg",
+                image_thumb="bucket-artist/ab/one_thumb.jpg",
+                width=1000,
+                height=800,
+                dominant_colors=[[10, 20, 30]],
+                phash="bucket_phash_1",
+            )
+            pi2 = ProcessedImage(
+                image_original="bucket-artist/ab/two_original.jpg",
+                image_large="bucket-artist/ab/two_large.jpg",
+                image_thumb="bucket-artist/ab/two_thumb.jpg",
+                width=1000,
+                height=800,
+                dominant_colors=[[40, 50, 60]],
+                phash="bucket_phash_2",
+            )
+            persisted = await repo.persist_artworks(
+                artist,
+                [
+                    (_make_result("http://example.com/one.jpg"), pi1),
+                    (_make_result("http://example.com/two.jpg"), pi2),
+                ],
+            )
+            await db_session.commit()
+
+            await repo.delete_artwork(persisted[0].id, str(tmp))
+            await db_session.commit()
+
+            # Arquivos da obra deletada somem, arquivos da irmã no mesmo bucket permanecem
+            assert not (bucket / "one_original.jpg").exists()
+            assert (bucket / "two_original.jpg").exists()
+            assert (bucket / "two_large.jpg").exists()
+            assert (bucket / "two_thumb.jpg").exists()
+
     # ── toggle_pin_artwork ────────────────────────────────────────────────
 
     async def test_toggle_pin_artwork_returns_none_for_missing(self, db_session: AsyncSession):

@@ -18,6 +18,7 @@ export interface MoodboardHandle {
 interface MoodboardProps {
   collection: Collection
   onArtworkClick: (artworkId: string) => void
+  onStateChange?: (state: { zoom: number; isExporting: boolean }) => void
 }
 
 const MOBILE_BREAKPOINT = 640
@@ -57,7 +58,7 @@ function buildHandleClasses(): Record<string, string> {
 }
 
 const Moodboard = forwardRef<MoodboardHandle, MoodboardProps>(
-  function Moodboard({ collection, onArtworkClick }, ref) {
+  function Moodboard({ collection, onArtworkClick, onStateChange }, ref) {
     const queryClient = useQueryClient()
     const isMobile = useIsMobile()
     const containerRef = useRef<HTMLDivElement>(null)
@@ -78,7 +79,22 @@ const Moodboard = forwardRef<MoodboardHandle, MoodboardProps>(
 
     useEffect(() => {
       setItems(prev => prev.length !== collection.items.length ? collection.items : prev)
+      setRotations(prev => {
+        const next = { ...prev }
+        let changed = false
+        for (const item of collection.items) {
+          if (!(item.id in next)) {
+            next[item.id] = item.rotation ?? 0
+            changed = true
+          }
+        }
+        return changed ? next : prev
+      })
     }, [collection.items])
+
+    useEffect(() => {
+      onStateChange?.({ zoom, isExporting })
+    }, [zoom, isExporting, onStateChange])
 
     const updateMutation = useMutation({
       mutationFn: ({ artworkId, payload }: { artworkId: string; payload: Record<string, unknown> }) =>
@@ -255,7 +271,7 @@ const Moodboard = forwardRef<MoodboardHandle, MoodboardProps>(
       } finally {
         setIsExporting(false)
       }
-    }, [items, isExporting, collection.name])
+    }, [items, isExporting, collection.name, rotations])
 
     useEffect(() => {
       const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSelectedId(null) }

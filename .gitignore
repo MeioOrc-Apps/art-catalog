@@ -50,5 +50,6 @@ pgdata/
 cov_annotate/
 cov_annotate2/
 backend/src/collections/*.cover
+*,cover
 frontend/playwright-report/
 frontend/test-results/

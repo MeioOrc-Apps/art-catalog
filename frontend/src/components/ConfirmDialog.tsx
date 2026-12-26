@@ -5,6 +5,7 @@ export default function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onCancel,
+  variant = 'destructive',
 }: {
   open: boolean
   title: string
@@ -12,6 +13,7 @@ export default function ConfirmDialog({
   confirmLabel: string
   onConfirm: () => void
   onCancel?: () => void
+  variant?: 'destructive' | 'default'
 }) {
   if (!open) return null
   return (
@@ -31,7 +33,7 @@ export default function ConfirmDialog({
           {onCancel && (
             <button
               type="button"
-              className="px-3 py-1.5 rounded-sm text-base text-muted-foreground hover:text-foreground hover:bg-card/50 transition-colors"
+              className="px-3 py-1.5 rounded-sm text-base text-muted-foreground hover:text-foreground hover:bg-background/50 transition-colors"
               onClick={onCancel}
             >
               Cancelar
@@ -39,7 +41,11 @@ export default function ConfirmDialog({
           )}
           <button
             type="button"
-            className="px-3 py-1.5 rounded-sm text-base bg-destructive/80 text-white hover:bg-destructive transition-colors"
+            className={`px-3 py-1.5 rounded-sm text-base transition-colors ${
+              variant === 'default'
+                ? 'bg-accent text-accent-foreground hover:brightness-110'
+                : 'bg-destructive/80 text-white hover:bg-destructive'
+            }`}
             onClick={onConfirm}
           >
             {confirmLabel}

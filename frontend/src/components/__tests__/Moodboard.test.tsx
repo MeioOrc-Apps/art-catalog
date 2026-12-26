@@ -12,10 +12,10 @@ vi.mock('@/api/artworks', () => ({
 }))
 
 vi.mock('react-rnd', () => ({
-  Rnd: vi.fn(({ children, style, position, size }: { children: React.ReactNode; style?: React.CSSProperties; position?: object; size?: object }) => (
+  Rnd: vi.fn(({ children, style, position, size }: { children: React.ReactNode; style?: React.CSSProperties; position?: { x?: number; y?: number }; size?: { width?: number | string; height?: number | string } }) => (
     <div
       data-testid="rnd-item"
-      style={{ ...style, left: (position as any)?.x, top: (position as any)?.y, width: (size as any)?.width, height: (size as any)?.height }}
+      style={{ ...style, left: position?.x, top: position?.y, width: size?.width, height: size?.height }}
     >
       {children}
     </div>

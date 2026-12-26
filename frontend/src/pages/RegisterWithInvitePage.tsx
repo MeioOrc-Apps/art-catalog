@@ -54,8 +54,16 @@ export default function RegisterWithInvitePage() {
       const user = await authApi.me()
       setUser(user)
       navigate('/', { replace: true })
-    } catch {
-      setServerError('Código inválido ou já utilizado')
+    } catch (err: unknown) {
+      const code = err instanceof Error ? err.message : ''
+      const messages: Record<string, string> = {
+        INVITE_INVALID: 'Código-convite inválido.',
+        INVITE_ALREADY_USED: 'Este código-convite já foi utilizado.',
+        INVITE_EXPIRED: 'Este código-convite expirou.',
+        INVITE_EMAIL_MISMATCH: 'Este convite está vinculado a outro email.',
+        REGISTER_USER_ALREADY_EXISTS: 'Já existe uma conta cadastrada com este email.',
+      }
+      setServerError(messages[code] ?? 'Não foi possível criar a conta. Verifique os dados e tente novamente.')
     }
   }
 
@@ -81,7 +89,7 @@ export default function RegisterWithInvitePage() {
   )
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-4">
+    <div className="min-h-[100dvh] flex items-center justify-center bg-background px-4">
       <div className="w-full max-w-sm space-y-6">
         <div className="text-center">
           <h1 className="font-display italic font-bold text-4xl tracking-tighter bg-gradient-to-r from-accent via-accent-gold to-accent-terracotta bg-clip-text text-transparent">Art Catalog</h1>

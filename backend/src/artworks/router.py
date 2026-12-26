@@ -1,7 +1,17 @@
 import io
+from datetime import UTC, datetime
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +28,7 @@ from src.artworks.schemas import (
 )
 from src.auth.manager import current_active_user
 from src.auth.models import User
+from src.common.rate_limit import limiter
 from src.core.config import settings
 from src.core.database import get_async_session
 from src.search import get_provider
@@ -31,7 +42,9 @@ _ALLOWED_UPLOAD_FORMATS = {"JPEG", "PNG", "GIF", "WEBP", "BMP", "TIFF"}
 
 
 @router.post("/search", response_model=SearchResponse)
+@limiter.limit("10/minute")
 async def search_artworks(
+    request: Request,
     payload: SearchPayload,
     background_tasks: BackgroundTasks,
     user: User = Depends(current_active_user),
@@ -168,9 +181,10 @@ async def upload_artwork(
 
     import uuid
 
+    max_bytes = settings.max_download_mb * 1024 * 1024
     for file in files:
-        data = await file.read()
-        if len(data) > settings.max_download_mb * 1024 * 1024:
+        data = await file.read(max_bytes + 1)
+        if len(data) > max_bytes:
             continue
         try:
             with PILImage.open(io.BytesIO(data)) as probe:
@@ -191,7 +205,7 @@ async def upload_artwork(
             mock_result = ImageResult(
                 image_url=unique_source,
                 title=file.filename or "Manual Upload",
-                page_url=unique_source,
+                page_url=None,
                 width=pi.width,
                 height=pi.height,
             )
@@ -203,6 +217,9 @@ async def upload_artwork(
         raise HTTPException(400, "Nenhuma imagem válida pôde ser processada (formatos inválidos, imagens muito pequenas ou duplicadas).")
 
     await repo.persist_artworks(artist, artworks_to_persist)
+    artist.last_searched_at = datetime.now(UTC)
+    artist.sync_status = "ready"
+    artist.sync_error = None
     await session.commit()
     # Refresh to eager load relationships (artworks)
     await session.refresh(artist, ["artworks"])

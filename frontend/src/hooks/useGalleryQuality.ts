@@ -14,7 +14,11 @@ export function useGalleryQuality() {
   const toggleQuality = useCallback(() => {
     setQuality(prev => {
       const next = prev === 'thumb' ? 'large' : 'thumb'
-      try { localStorage.setItem(STORAGE_KEY, next) } catch {}
+      try {
+        localStorage.setItem(STORAGE_KEY, next)
+      } catch {
+        // Ignore storage quota / privacy mode errors
+      }
       return next
     })
   }, [])

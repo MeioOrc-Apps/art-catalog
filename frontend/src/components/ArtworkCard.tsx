@@ -1,4 +1,5 @@
-import { Pin } from 'lucide-react'
+import { useState } from 'react'
+import { ImageOff, Pin } from 'lucide-react'
 import type { Artwork } from '@/types/artwork'
 
 interface ArtworkCardProps {
@@ -23,19 +24,31 @@ function PaletteBar({ colors }: { colors: [number, number, number][] }) {
 }
 
 export default function ArtworkCard({ artwork, index, onClick, quality = 'thumb' }: ArtworkCardProps) {
+  const [imgError, setImgError] = useState(false)
+  const delayMs = Math.min(index % 12, 11) * 50
+
   return (
     <article
       className="art-masonry-item break-inside-avoid mb-4 cursor-pointer group rounded-sm overflow-hidden bg-card/50 border border-border/30 animate-slide-up"
-      style={{ animationDelay: `${index * 80}ms` }}
+      style={{ animationDelay: `${delayMs}ms` }}
       onClick={() => onClick(index)}
     >
       <div className="relative overflow-hidden bg-background">
-        <img
-          src={`/images/${quality === 'large' ? (artwork.image_large || artwork.image_thumb) : artwork.image_thumb}`}
-          alt={artwork.title || artwork.source_image_url}
-          loading="lazy"
-          className="w-full h-auto object-cover transition-transform duration-300 group-hover:scale-105"
-        />
+        {imgError ? (
+          <div className="aspect-[4/3] w-full flex flex-col items-center justify-center gap-1 text-muted-foreground/50 bg-card/40">
+            <ImageOff size={20} />
+            <span className="text-[11px]">Imagem indisponível</span>
+          </div>
+        ) : (
+          <img
+            src={`/images/${quality === 'large' ? (artwork.image_large || artwork.image_thumb) : artwork.image_thumb}`}
+            alt={artwork.title || artwork.source_image_url}
+            loading="lazy"
+            decoding="async"
+            onError={() => setImgError(true)}
+            className="w-full h-auto object-cover transition-transform duration-300 group-hover:scale-105"
+          />
+        )}
         {artwork.is_pinned && (
           <div className="absolute top-2 right-2 p-1.5 rounded-full bg-background/60 backdrop-blur-sm text-accent shadow-sm z-10">
             <Pin size={12} className="fill-current" />

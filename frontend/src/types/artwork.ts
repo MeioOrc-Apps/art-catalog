@@ -25,6 +25,7 @@ export interface Artist {
   bio_short: string | null
   last_searched_at: string | null
   sync_status: 'ready' | 'processing' | 'error'
+  sync_error?: string | null
   created_at: string
   artworks: Artwork[]
 }
@@ -35,6 +36,7 @@ export interface ArtistSummary {
   canonical_name: string
   last_searched_at: string | null
   sync_status: 'ready' | 'processing' | 'error'
+  sync_error?: string | null
   artworks: Artwork[]
 }
 
@@ -45,6 +47,7 @@ export interface ArtistPaginated {
   bio_short: string | null
   last_searched_at: string | null
   sync_status: 'ready' | 'processing' | 'error'
+  sync_error?: string | null
   created_at: string
   artworks: Artwork[]
   total: number

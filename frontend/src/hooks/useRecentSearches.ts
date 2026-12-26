@@ -14,7 +14,9 @@ function readStorage(): string[] {
 function writeStorage(items: string[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(items))
-  } catch {}
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
 }
 
 export function useRecentSearches() {

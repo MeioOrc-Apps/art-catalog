@@ -39,7 +39,7 @@ class DuckDuckGoProvider(ImageSearchProvider):
             logger.warning("ddg vqd extraction failed: %s", e)
             return None
 
-    async def search(self, query: str, limit: int = 30) -> list[ImageResult]:
+    async def search(self, query: str, limit: int = 30, start_offset: int = 0) -> list[ImageResult]:
         items: list[ImageResult] = []
         seen_urls: set[str] = set()
         

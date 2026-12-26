@@ -8,12 +8,32 @@ Object.defineProperty(document, 'cookie', {
 
 import { api } from '@/api/client'
 
-function getRequestInterceptor() {
-  return (api.interceptors.request as any).handlers.find(Boolean)
+interface RequestConfig {
+  method?: string
+  headers: Record<string, string>
 }
 
-function getResponseInterceptor() {
-  return (api.interceptors.response as any).handlers.find(Boolean)
+interface RequestInterceptorHandler {
+  fulfilled: (value: RequestConfig) => RequestConfig
+}
+
+interface ResponseInterceptorHandler {
+  fulfilled: <T>(value: T) => T
+  rejected: (err: unknown) => Promise<never>
+}
+
+interface InternalInterceptorManager<H> {
+  handlers: Array<H | null>
+}
+
+function getRequestInterceptor(): RequestInterceptorHandler {
+  const manager = api.interceptors.request as unknown as InternalInterceptorManager<RequestInterceptorHandler>
+  return manager.handlers.find(Boolean)!
+}
+
+function getResponseInterceptor(): ResponseInterceptorHandler {
+  const manager = api.interceptors.response as unknown as InternalInterceptorManager<ResponseInterceptorHandler>
+  return manager.handlers.find(Boolean)!
 }
 
 describe('api client', () => {
@@ -112,7 +132,7 @@ describe('api client', () => {
 
   describe('axios instance config', () => {
     it('is configured with withCredentials', () => {
-      expect((api.defaults as any).withCredentials).toBe(true)
+      expect(api.defaults.withCredentials).toBe(true)
     })
 
     it('is configured with JSON content type', () => {

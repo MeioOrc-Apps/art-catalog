@@ -109,6 +109,8 @@ describe('CollectionsPage', () => {
     renderWithQuery(<CollectionsPage />)
     await waitFor(() => expect(screen.getByText('Impressionistas')).toBeInTheDocument())
     fireEvent.click(screen.getByLabelText('Excluir Impressionistas'))
+    await waitFor(() => expect(screen.getByText('Excluir Impressionistas?')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('Excluir'))
     await waitFor(() => {
       expect(mockDeleteCollection).toHaveBeenCalledWith('c1')
     })

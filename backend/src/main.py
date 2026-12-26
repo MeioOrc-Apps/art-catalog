@@ -50,6 +50,15 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "img-src 'self' data: blob:; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "script-src 'self'; "
+            "connect-src 'self'; "
+            "frame-ancestors 'none'"
+        )
         return response
 
 
@@ -57,7 +66,31 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 async def lifespan(_: FastAPI):
     logger.info("api_started", environment=settings.ENVIRONMENT)
     await _bootstrap_first_admin()
+    await _recover_stuck_artists()
     yield
+
+
+async def _recover_stuck_artists() -> None:
+    from sqlalchemy import update
+
+    from src.artworks.models import Artist
+    from src.core import database
+
+    try:
+        async with database.async_session_maker() as session:
+            result = await session.execute(
+                update(Artist)
+                .where(Artist.sync_status == "processing")
+                .values(
+                    sync_status="error",
+                    sync_error="Busca interrompida por reinício do servidor. Clique em Atualizar para tentar novamente.",
+                )
+            )
+            await session.commit()
+            if result.rowcount:
+                logger.info("recovered_stuck_artists", count=result.rowcount)
+    except Exception as exc:
+        logger.warning("recover_stuck_artists_failed", error=str(exc))
 
 
 async def _bootstrap_first_admin() -> None:
@@ -132,11 +165,11 @@ _images_base.mkdir(parents=True, exist_ok=True)
 @app.get("/images/{path:path}")
 async def serve_image(path: str, user: User = Depends(current_active_user)):
     full_path = (_images_base / path).resolve()
-    if not str(full_path).startswith(str(_images_base)):
+    if not full_path.is_relative_to(_images_base):
         raise HTTPException(403)
-    if not full_path.exists():
+    if not full_path.is_file():
         raise HTTPException(404)
-    return FileResponse(full_path)
+    return FileResponse(full_path, headers={"Cache-Control": "private, max-age=86400"})
 
 
 @app.get("/api/health")

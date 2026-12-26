@@ -22,13 +22,29 @@ import {
 import Gallery from '@/components/Gallery'
 import Lightbox from '@/components/Lightbox'
 import Skeleton from '@/components/Skeleton'
+import CollectionModal from '@/components/CollectionModal'
 import type { Artwork, ArtistSummary, ArtistPaginated } from '@/types/artwork'
-import { SearchIcon, RefreshCw, Upload, AlertCircle, LogOut, Plus, Bookmark, FolderOpen, ShieldAlert, ArrowLeft, Compass, X, Clock } from 'lucide-react'
+import {
+  SearchIcon,
+  RefreshCw,
+  Upload,
+  AlertCircle,
+  AlertTriangle,
+  LogOut,
+  Plus,
+  FolderOpen,
+  ShieldAlert,
+  ArrowLeft,
+  Compass,
+  X,
+  Clock,
+  Trash2,
+} from 'lucide-react'
 import { useLogout } from '@/hooks/useAuth'
 import { useRecentSearches } from '@/hooks/useRecentSearches'
 import { useGalleryQuality } from '@/hooks/useGalleryQuality'
 import { useAuthStore } from '@/stores/authStore'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import Toast from '@/components/Toast'
 
@@ -93,7 +109,7 @@ function PromptDialog({
           </button>
           <button
             type="button"
-            className="px-4 py-2 rounded-sm text-sm font-medium bg-accent text-accent-foreground hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-4 py-2 rounded-sm text-sm font-medium bg-accent text-accent-foreground hover:brightness-110 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             onClick={() => onConfirm(value.trim())}
             disabled={!value.trim()}
           >
@@ -108,30 +124,54 @@ function PromptDialog({
 /* ── Main page ── */
 
 export default function SearchPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeSlug = searchParams.get('artist')
+
+  const setActiveSlug = useCallback(
+    (slug: string | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (slug) {
+            next.set('artist', slug)
+          } else {
+            next.delete('artist')
+          }
+          return next
+        },
+        { replace: false }
+      )
+    },
+    [setSearchParams]
+  )
+
   const [query, setQuery] = useState('')
   const [searchLimit, setSearchLimit] = useState(30)
-  const [activeSlug, setActiveSlug] = useState<string | null>(null)
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
   const [submittedArtist, setSubmittedArtist] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<{
-    slug: string; name: string; count: number
+    slug: string
+    name: string
+    count: number
   } | null>(null)
   const [deleteArtworkTarget, setDeleteArtworkTarget] = useState<Artwork | null>(null)
   const [collectionTarget, setCollectionTarget] = useState<Artwork | null>(null)
-  const [newColName, setNewColName] = useState('')
   const [dedupSuggestion, setDedupSuggestion] = useState<{
-    artist: string; suggestions: string[]
+    artist: string
+    suggestions: string[]
   } | null>(null)
   const [pendingSearch, setPendingSearch] = useState<string | null>(null)
   const [isPromptOpen, setIsPromptOpen] = useState(false)
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false)
   const [artistSort, setArtistSort] = useState<'recent' | 'alphabetical'>('recent')
+  const [errorAlert, setErrorAlert] = useState<string | null>(null)
+  const [toastMessage, setToastMessage] = useState<string | null>(null)
 
   const queryClient = useQueryClient()
   const logout = useLogout()
   const { user } = useAuthStore()
   const loadMoreRef = useRef<HTMLDivElement>(null)
-  const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const prevSyncStatusRef = useRef<string | undefined>(undefined)
   const { recents, addSearch, removeSearch } = useRecentSearches()
   const { quality, toggleQuality } = useGalleryQuality()
@@ -139,9 +179,9 @@ export default function SearchPage() {
   const { data: artistsList = [] } = useQuery({
     queryKey: ['artists'],
     queryFn: listArtists,
-    refetchInterval: (query) => {
-      const data = query.state.data as ArtistSummary[] | undefined;
-      return data?.some((a) => a.sync_status === 'processing') ? 2000 : false;
+    refetchInterval: (q) => {
+      const data = q.state.data as ArtistSummary[] | undefined
+      return data?.some((a) => a.sync_status === 'processing') ? 2000 : false
     },
   })
 
@@ -165,8 +205,6 @@ export default function SearchPage() {
     },
   })
 
-  const [errorAlert, setErrorAlert] = useState<string | null>(null)
-
   const createArtistMutation = useMutation({
     mutationFn: (name: string) => createArtist(name),
     onSuccess: (artist) => {
@@ -174,10 +212,11 @@ export default function SearchPage() {
       setActiveSlug(artist.slug)
       setSubmittedArtist(artist.canonical_name)
       setQuery('')
+      setToastMessage(`Artista "${artist.canonical_name}" criado`)
     },
     onError: (error) => {
       setErrorAlert('Erro ao criar artista: ' + (error as Error).message)
-    }
+    },
   })
 
   const deleteMutation = useMutation({
@@ -190,6 +229,10 @@ export default function SearchPage() {
         queryClient.removeQueries({ queryKey: ['artist-pages', slug] })
       }
       setDeleteTarget(null)
+      setToastMessage('Artista excluído')
+    },
+    onError: (error) => {
+      setErrorAlert('Erro ao excluir artista: ' + (error as Error).message)
     },
   })
 
@@ -200,32 +243,38 @@ export default function SearchPage() {
         queryClient.invalidateQueries({ queryKey: ['artist-pages', activeSlug] })
         queryClient.invalidateQueries({ queryKey: ['artists'] })
       }
+      setToastMessage('Obra removida')
     },
     onError: (error) => {
       setErrorAlert('Erro ao deletar imagem: ' + (error as Error).message)
-    }
+    },
   })
 
   const togglePinMutation = useMutation({
     mutationFn: (id: string) => togglePinArtwork(id),
-    onSuccess: () => {
+    onSuccess: (artwork) => {
       if (activeSlug) {
         queryClient.invalidateQueries({ queryKey: ['artist-pages', activeSlug] })
         queryClient.invalidateQueries({ queryKey: ['artists'] })
       }
+      setToastMessage(artwork.is_pinned ? 'Obra fixada no topo' : 'Obra desafixada')
     },
   })
 
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const uploadMutation = useMutation({
     mutationFn: ({ slug, files }: { slug: string; files: File[] }) => uploadArtwork(slug, files),
-    onSuccess: (_, { slug }) => {
+    onSuccess: (_, { slug, files }) => {
       queryClient.invalidateQueries({ queryKey: ['artist-pages', slug] })
       queryClient.invalidateQueries({ queryKey: ['artists'] })
+      setToastMessage(
+        files.length === 1
+          ? 'Imagem enviada com sucesso'
+          : `${files.length} imagens enviadas com sucesso`
+      )
     },
     onError: (error) => {
       setErrorAlert('Erro ao fazer upload da imagem: ' + (error as Error).message)
-    }
+    },
   })
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -250,10 +299,11 @@ export default function SearchPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['collections'] })
       setCollectionTarget(null)
+      setToastMessage('Obra adicionada à coleção')
     },
     onError: (error) => {
       setErrorAlert('Erro ao adicionar à coleção: ' + (error as Error).message)
-    }
+    },
   })
 
   const removeColMutation = useMutation({
@@ -262,10 +312,11 @@ export default function SearchPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['collections'] })
       setCollectionTarget(null)
+      setToastMessage('Obra removida da coleção')
     },
     onError: (error) => {
       setErrorAlert('Erro ao remover da coleção: ' + (error as Error).message)
-    }
+    },
   })
 
   const createColMutation = useMutation({
@@ -275,7 +326,9 @@ export default function SearchPage() {
       if (collectionTarget) {
         addColMutation.mutate({ colId: col.id, artworkId: collectionTarget.id })
       }
-      setNewColName('')
+    },
+    onError: (error) => {
+      setErrorAlert('Erro ao criar coleção: ' + (error as Error).message)
     },
   })
 
@@ -288,70 +341,122 @@ export default function SearchPage() {
       return nextOffset < lastPage.total ? nextOffset / lastPage.limit : undefined
     },
     enabled: !!activeSlug,
-    refetchInterval: (query) => {
-      const data = query.state.data as { pages: ArtistPaginated[] } | undefined;
-      const firstPage = data?.pages?.[0];
-      return firstPage?.sync_status === 'processing' ? 2000 : false;
+    refetchInterval: (q) => {
+      const data = q.state.data as { pages: ArtistPaginated[] } | undefined
+      const firstPage = data?.pages?.[0]
+      return firstPage?.sync_status === 'processing' ? 2000 : false
     },
   })
 
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = pagesQuery
   useEffect(() => {
     const el = loadMoreRef.current
     if (!el) return
     const obs = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting && pagesQuery.hasNextPage && !pagesQuery.isFetchingNextPage) {
-          pagesQuery.fetchNextPage()
+        if (entry.isIntersecting && hasNextPage && !isFetchingNextPage) {
+          fetchNextPage()
         }
       },
       { rootMargin: '200px' }
     )
     obs.observe(el)
     return () => obs.disconnect()
-  }, [pagesQuery])
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+
+  // Evita vazamento de estado: só usa searchMutation.data.artist se pertencer ao activeSlug
+  const matchingSearchArtist =
+    activeSlug && searchMutation.data?.artist?.slug === activeSlug
+      ? searchMutation.data.artist
+      : undefined
+  const firstPage = pagesQuery.data?.pages?.[0]
+  const listMatch = activeSlug ? artistsList.find((a) => a.slug === activeSlug) : undefined
+  const currentArtist = firstPage ?? listMatch ?? matchingSearchArtist
+
+  useEffect(() => {
+    if (currentArtist?.canonical_name) {
+      setSubmittedArtist(currentArtist.canonical_name)
+    }
+  }, [currentArtist?.canonical_name])
 
   useEffect(() => {
     prevSyncStatusRef.current = undefined
   }, [activeSlug])
 
   useEffect(() => {
-    const status = pagesQuery.data?.pages?.[0]?.sync_status
+    const status = firstPage?.sync_status
     if (prevSyncStatusRef.current === 'processing' && status === 'ready') {
-      const name = pagesQuery.data?.pages?.[0]?.canonical_name ?? submittedArtist ?? ''
-      const total = pagesQuery.data?.pages?.[0]?.total ?? 0
-      setToastMessage(`"${name}" — ${total} obras encontradas`)
+      const name = firstPage?.canonical_name ?? submittedArtist ?? ''
+      const total = firstPage?.total ?? 0
+      setToastMessage(
+        total > 0
+          ? `"${name}" — ${total} obra${total !== 1 ? 's' : ''} encontrada${total !== 1 ? 's' : ''}`
+          : `"${name}" — nenhuma obra encontrada`
+      )
+    } else if (prevSyncStatusRef.current === 'processing' && status === 'error') {
+      const name = firstPage?.canonical_name ?? submittedArtist ?? ''
+      setToastMessage(`Erro ao buscar "${name}"`)
     }
     prevSyncStatusRef.current = status
-  }, [pagesQuery.data, submittedArtist])
+  }, [firstPage, submittedArtist])
 
   const allArtworks: Artwork[] = pagesQuery.data?.pages.flatMap((p) => p.artworks) ?? []
-  const totalArtworks = pagesQuery.data?.pages[0]?.total ?? 0
-  const displayWorks = allArtworks.length > 0 ? allArtworks : (searchMutation.data?.artist?.artworks || [])
-  const displayName = searchMutation.data?.artist?.canonical_name ?? submittedArtist
-  const displayTotal = totalArtworks || (searchMutation.data?.artist?.artworks?.length ?? 0)
+  const displayWorks = activeSlug
+    ? allArtworks.length > 0
+      ? allArtworks
+      : (matchingSearchArtist?.artworks ?? [])
+    : []
+  const displayName =
+    currentArtist?.canonical_name ??
+    (activeSlug ? submittedArtist ?? activeSlug : null)
+  const displayTotal = activeSlug
+    ? (firstPage?.total ?? displayWorks.length)
+    : 0
 
-  const isProcessing = searchMutation.isPending || 
-    (activeSlug ? 
-      (artistsList.find(a => a.slug === activeSlug)?.sync_status === 'processing' || pagesQuery.data?.pages[0]?.sync_status === 'processing') 
-      : searchMutation.data?.artist?.sync_status === 'processing') ||
-    (submittedArtist && !activeSlug && artistsList.find(a => a.canonical_name.toLowerCase() === submittedArtist.toLowerCase())?.sync_status === 'processing') ||
-    (pendingSearch && artistsList.find(a => a.canonical_name.toLowerCase() === pendingSearch.toLowerCase())?.sync_status === 'processing')
+  const isProcessing =
+    searchMutation.isPending ||
+    (!!activeSlug &&
+      (firstPage?.sync_status === 'processing' ||
+        listMatch?.sync_status === 'processing' ||
+        matchingSearchArtist?.sync_status === 'processing'))
+
+  const syncError =
+    currentArtist?.sync_status === 'error'
+      ? (currentArtist.sync_error || 'Não foi possível buscar obras para este artista.')
+      : null
 
   const hasResults = displayWorks.length > 0
 
-  const handleSubmit = useCallback((e: React.FormEvent) => {
-    e.preventDefault()
-    const trimmed = query.trim()
-    if (!trimmed || searchMutation.isPending) return
-    setPendingSearch(trimmed)
-    searchMutation.mutate({ artist: trimmed, limit: searchLimit })
-  }, [query, searchMutation, searchLimit])
-
-  const handleArtistClick = useCallback((slug: string, name?: string) => {
-    setActiveSlug(slug)
-    setSubmittedArtist(name || slug)
+  const handleGoHome = useCallback(() => {
+    setActiveSlug(null)
+    setSubmittedArtist(null)
+    setQuery('')
     setDedupSuggestion(null)
-  }, [])
+    setPendingSearch(null)
+    queryClient.removeQueries({ queryKey: ['artist-pages'] })
+    searchMutation.reset()
+  }, [queryClient, searchMutation, setActiveSlug])
+
+  const handleSubmit = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault()
+      const trimmed = query.trim()
+      if (!trimmed || searchMutation.isPending) return
+      setPendingSearch(trimmed)
+      searchMutation.mutate({ artist: trimmed, limit: searchLimit })
+    },
+    [query, searchMutation, searchLimit]
+  )
+
+  const handleArtistClick = useCallback(
+    (slug: string, name?: string) => {
+      searchMutation.reset()
+      setActiveSlug(slug)
+      setSubmittedArtist(name || slug)
+      setDedupSuggestion(null)
+    },
+    [searchMutation, setActiveSlug]
+  )
 
   const handleLightboxOpen = useCallback((_artwork: Artwork, index: number) => {
     setLightboxIndex(index)
@@ -360,47 +465,66 @@ export default function SearchPage() {
   const handleLightboxNavigate = useCallback((newIndex: number) => {
     setLightboxIndex(newIndex)
   }, [])
-  const handleAddToCollection = useCallback((artwork: Artwork) => {
-    setCollectionTarget(artwork)
-    handleLightboxClose()
-  }, [])
+  const handleAddToCollection = useCallback(
+    (artwork: Artwork) => {
+      setCollectionTarget(artwork)
+      handleLightboxClose()
+    },
+    [handleLightboxClose]
+  )
 
   const handleRefresh = useCallback(() => {
-    if (!submittedArtist || isProcessing) return
+    const targetName = currentArtist?.canonical_name ?? submittedArtist
+    if (!targetName || isProcessing) return
     queryClient.removeQueries({ queryKey: ['artist-pages', activeSlug] })
-    searchMutation.mutate({ artist: submittedArtist, refresh: true, limit: searchLimit })
-  }, [submittedArtist, activeSlug, searchMutation, queryClient, isProcessing, searchLimit])
+    searchMutation.mutate({ artist: targetName, refresh: true, limit: searchLimit })
+  }, [currentArtist?.canonical_name, submittedArtist, activeSlug, searchMutation, queryClient, isProcessing, searchLimit])
 
   const handleDedupAccept = useCallback(() => {
     if (!dedupSuggestion?.artist) return
+    const accepted = dedupSuggestion.artist
     setDedupSuggestion(null)
-    setQuery(dedupSuggestion.artist)
-    searchMutation.mutate({ artist: dedupSuggestion.artist, limit: searchLimit })
+    setQuery(accepted)
+    setPendingSearch(accepted)
+    searchMutation.mutate({ artist: accepted, limit: searchLimit })
   }, [dedupSuggestion, searchMutation, searchLimit])
 
   const handleDedupForceCreate = useCallback(() => {
-    if (!pendingSearch) return
+    const target = pendingSearch || query.trim()
+    if (!target) return
     setDedupSuggestion(null)
-    searchMutation.mutate({ artist: pendingSearch, refresh: true, limit: searchLimit })
+    searchMutation.mutate({ artist: target, refresh: true, limit: searchLimit })
     setPendingSearch(null)
-  }, [pendingSearch, searchMutation, searchLimit])
+  }, [pendingSearch, query, searchMutation, searchLimit])
 
-  // const chartChips = artistsList.map((a) => ({
-  //   slug: a.slug, canonical_name: a.canonical_name, artwork_count: a.artworks?.length || 0, sync_status: a.sync_status
-  // }))
+  const handleRetrySearchError = useCallback(() => {
+    const target = pendingSearch || submittedArtist || query.trim()
+    if (!target) return
+    searchMutation.mutate({ artist: target, limit: searchLimit })
+  }, [pendingSearch, submittedArtist, query, searchMutation, searchLimit])
+
+  const showHome = !activeSlug && !searchMutation.isPending && !searchMutation.isError && !dedupSuggestion
 
   return (
     <div className="min-h-[100dvh] bg-background flex flex-col">
       <header className="sticky top-0 z-50 bg-background/80 backdrop-blur-md border-b border-border/40">
         {isMobileSearchOpen ? (
           <div className="flex items-center h-14 gap-2 px-4 max-w-full mx-auto sm:hidden">
-            <button 
-              onClick={() => setIsMobileSearchOpen(false)} 
+            <button
+              type="button"
+              onClick={() => setIsMobileSearchOpen(false)}
               className="p-2 -ml-2 text-muted-foreground hover:text-foreground transition-colors"
+              aria-label="Voltar"
             >
               <ArrowLeft size={20} />
             </button>
-            <form onSubmit={(e) => { handleSubmit(e); setIsMobileSearchOpen(false); }} className="flex-1 flex items-center gap-2">
+            <form
+              onSubmit={(e) => {
+                handleSubmit(e)
+                setIsMobileSearchOpen(false)
+              }}
+              className="flex-1 flex items-center gap-2"
+            >
               <div className="relative flex-1">
                 <SearchIcon size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
                 <input
@@ -410,13 +534,13 @@ export default function SearchPage() {
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Buscar artista…"
                   className="w-full h-10 pl-8 pr-3 text-base rounded-sm border border-border bg-card text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-accent focus:border-accent"
-                  disabled={isProcessing || false}
+                  disabled={searchMutation.isPending}
                 />
               </div>
               <button
                 type="submit"
-                disabled={!query.trim() || isProcessing || false}
-                className="shrink-0 h-10 px-3 flex items-center justify-center rounded-sm bg-accent text-primary-foreground hover:brightness-110 active:translate-y-px disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                disabled={!query.trim() || searchMutation.isPending}
+                className="shrink-0 h-10 px-3 flex items-center justify-center rounded-sm bg-accent text-accent-foreground hover:brightness-110 active:translate-y-px disabled:opacity-30 disabled:cursor-not-allowed transition-all"
                 aria-label="Buscar"
               >
                 <SearchIcon size={16} />
@@ -427,11 +551,7 @@ export default function SearchPage() {
           <div className="flex items-center h-14 gap-2 sm:gap-4 px-4 max-w-full mx-auto">
             <button
               type="button"
-              onClick={() => {
-                setActiveSlug(null); setSubmittedArtist(null); setQuery(''); setDedupSuggestion(null)
-                queryClient.removeQueries({ queryKey: ['artist-pages'] })
-                searchMutation.reset()
-              }}
+              onClick={handleGoHome}
               className="font-display italic font-bold text-2xl tracking-tighter bg-gradient-to-r from-accent via-accent-gold to-accent-terracotta bg-clip-text text-transparent shrink-0 hover:opacity-80 transition-opacity"
             >
               Art Catalog
@@ -446,13 +566,13 @@ export default function SearchPage() {
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Buscar artista…"
                   className="w-full h-10 pl-8 pr-3 text-base rounded-sm border border-border bg-card text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-accent focus:border-accent"
-                  disabled={isProcessing || false}
+                  disabled={searchMutation.isPending}
                 />
               </div>
               <button
                 type="submit"
-                disabled={!query.trim() || isProcessing || false}
-                className="shrink-0 h-10 px-3 flex items-center justify-center rounded-sm bg-accent text-primary-foreground hover:brightness-110 active:translate-y-px disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                disabled={!query.trim() || searchMutation.isPending}
+                className="shrink-0 h-10 px-3 flex items-center justify-center rounded-sm bg-accent text-accent-foreground hover:brightness-110 active:translate-y-px disabled:opacity-30 disabled:cursor-not-allowed transition-all"
                 aria-label="Buscar"
               >
                 <SearchIcon size={16} />
@@ -488,43 +608,52 @@ export default function SearchPage() {
                 <Plus size={20} />
               </button>
 
-            <Link
-              to="/explore"
-              className="p-2 text-muted-foreground hover:text-foreground transition-colors"
-              aria-label="Explorar"
-            >
-              <Compass size={18} />
-            </Link>
-            <Link
-              to="/collections"
-              className="p-2 text-muted-foreground hover:text-foreground transition-colors"
-              aria-label="Coleções"
-            >
-              <FolderOpen size={18} />
-            </Link>
-            {user?.role === 'admin' && (
               <Link
-                to="/admin"
+                to="/explore"
                 className="p-2 text-muted-foreground hover:text-foreground transition-colors"
-                aria-label="Administração"
+                aria-label="Explorar"
               >
-                <ShieldAlert size={18} />
+                <Compass size={18} />
               </Link>
-            )}
-            <button
-              type="button"
-              onClick={logout}
-              className="p-2 text-muted-foreground hover:text-foreground transition-colors"
-              aria-label="Sair"
-            >
-              <LogOut size={18} />
-            </button>
+              <Link
+                to="/collections"
+                className="p-2 text-muted-foreground hover:text-foreground transition-colors"
+                aria-label="Coleções"
+              >
+                <FolderOpen size={18} />
+              </Link>
+              {user?.role === 'admin' && (
+                <Link
+                  to="/admin"
+                  className="p-2 text-muted-foreground hover:text-foreground transition-colors"
+                  aria-label="Administração"
+                >
+                  <ShieldAlert size={18} />
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={logout}
+                className="p-2 text-muted-foreground hover:text-foreground transition-colors"
+                aria-label="Sair"
+              >
+                <LogOut size={18} />
+              </button>
+            </div>
           </div>
-        </div>
         )}
       </header>
 
       <main className="flex-1 flex flex-col">
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          multiple
+          className="hidden"
+          ref={fileInputRef}
+          onChange={handleFileUpload}
+        />
+
         {dedupSuggestion && (
           <div className="px-4 py-3 border-b border-border bg-card/30">
             <p className="text-base text-muted-foreground mb-2">
@@ -533,87 +662,95 @@ export default function SearchPage() {
                 {dedupSuggestion.artist || dedupSuggestion.suggestions[0]}
               </strong>?
             </p>
-            <div className="flex gap-2">
-              <button type="button" className="px-3 py-1.5 rounded-sm text-base font-medium bg-accent text-primary-foreground hover:brightness-110 transition-colors" onClick={handleDedupAccept}>
+            <div className="flex gap-2 flex-wrap">
+              <button
+                type="button"
+                className="px-3 py-1.5 rounded-sm text-base font-medium bg-accent text-accent-foreground hover:brightness-110 transition-all"
+                onClick={handleDedupAccept}
+              >
                 Sim, usar esse
               </button>
-              <button type="button" className="px-3 py-1.5 rounded-sm text-base text-muted-foreground hover:text-foreground hover:bg-card transition-colors" onClick={handleDedupForceCreate}>
-                Não, criar novo &quot;{query.trim()}&quot;
+              <button
+                type="button"
+                className="px-3 py-1.5 rounded-sm text-base text-muted-foreground hover:text-foreground hover:bg-card transition-colors"
+                onClick={handleDedupForceCreate}
+              >
+                Não, criar novo &quot;{(pendingSearch || query).trim()}&quot;
               </button>
             </div>
-          </div>
-        )}
-
-        {isProcessing && !hasResults && (
-          <div className="max-w-full px-4 py-6">
-            <div className="flex flex-col items-center justify-center mb-8 mt-4">
-              <div className="flex items-center gap-3 text-accent mb-2">
-                <RefreshCw size={20} className="animate-spin" />
-                <span className="text-lg font-display font-medium">Buscando obras…</span>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Isso pode levar alguns segundos dependendo da quantidade de imagens.
-              </p>
-            </div>
-            <Skeleton count={8} />
           </div>
         )}
 
         {searchMutation.isError && (
-          <div className="flex-1 flex items-center justify-center px-4">
-            <div className="text-center">
+          <div className="flex-1 flex items-center justify-center px-4 py-12">
+            <div className="text-center max-w-md">
               <AlertCircle size={40} className="mx-auto mb-3 text-destructive opacity-70" />
               <p className="text-base text-muted-foreground mb-3">
                 Não foi possível buscar as obras. Tente novamente.
               </p>
-              <button type="button" className="px-4 py-2 rounded-sm bg-accent text-primary-foreground text-base font-medium hover:brightness-110 transition-all" onClick={() => submittedArtist && searchMutation.mutate({ artist: submittedArtist })}>
+              <button
+                type="button"
+                className="px-4 py-2 rounded-sm bg-accent text-accent-foreground text-base font-medium hover:brightness-110 transition-all"
+                onClick={handleRetrySearchError}
+              >
                 Tentar novamente
               </button>
             </div>
           </div>
         )}
 
-        {hasResults && (
+        {activeSlug && !searchMutation.isError && (
           <div className="flex-1 flex flex-col">
+            {/* Toolbar sempre visível na visão do artista (mesmo com 0 obras ou erro) */}
             <div className="sticky top-14 z-40 bg-background/95 backdrop-blur-sm flex items-center justify-between px-4 py-2 border-b border-border flex-wrap gap-2">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="font-display font-semibold text-lg text-foreground">{displayName}</h2>
-                <span className="text-base text-muted-foreground font-mono tabular-nums">
-                  {displayTotal} obras
+              <div className="flex items-center gap-2 flex-wrap min-w-0">
+                <button
+                  type="button"
+                  onClick={handleGoHome}
+                  className="p-1 -ml-1 text-muted-foreground hover:text-foreground transition-colors"
+                  aria-label="Voltar para o acervo"
+                  title="Voltar para o acervo"
+                >
+                  <ArrowLeft size={18} />
+                </button>
+                <h2 className="font-display font-semibold text-lg text-foreground truncate">
+                  {displayName}
+                </h2>
+                <span className="text-sm text-muted-foreground font-mono tabular-nums">
+                  {displayTotal} obra{displayTotal !== 1 ? 's' : ''}
                 </span>
                 {isProcessing && (
-                  <span className="flex items-center gap-1.5 text-base text-accent font-medium px-2.5 py-1 rounded-sm bg-accent/10 border border-accent/20">
-                    <RefreshCw size={14} className="animate-spin shrink-0" />
+                  <span className="flex items-center gap-1.5 text-sm text-accent font-medium px-2.5 py-0.5 rounded-sm bg-accent/10 border border-accent/20">
+                    <RefreshCw size={13} className="animate-spin shrink-0" />
                     Buscando…
                   </span>
                 )}
+                {!isProcessing && syncError && (
+                  <span className="flex items-center gap-1.5 text-xs text-destructive font-medium px-2 py-0.5 rounded-sm bg-destructive/10 border border-destructive/20">
+                    <AlertTriangle size={12} className="shrink-0" />
+                    Erro na busca
+                  </span>
+                )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-base text-destructive hover:bg-destructive/10 transition-colors"
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-sm text-destructive hover:bg-destructive/10 transition-colors"
                   onClick={() => {
-                    const artist = artistsList.find(a => a.slug === activeSlug)
-                    if (artist) {
-                      setDeleteTarget({ slug: artist.slug, name: artist.canonical_name, count: artist.artworks?.length || 0 })
-                    }
+                    setDeleteTarget({
+                      slug: activeSlug,
+                      name: displayName || activeSlug,
+                      count: displayTotal,
+                    })
                   }}
                   title="Excluir Artista"
                 >
-                  <LogOut size={14} className="rotate-180" />
-                  Excluir Artista
+                  <Trash2 size={14} />
+                  <span className="hidden sm:inline">Excluir Artista</span>
                 </button>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif"
-                  multiple
-                  className="hidden"
-                  ref={fileInputRef}
-                  onChange={handleFileUpload}
-                />
                 <button
                   type="button"
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-base text-foreground hover:text-accent hover:bg-card transition-colors"
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-sm text-foreground hover:text-accent hover:bg-card transition-colors"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploadMutation.isPending}
                   title="Formatos suportados: JPG, PNG, WEBP, GIF"
@@ -633,16 +770,27 @@ export default function SearchPage() {
                       className="w-16 accent-[var(--color-accent)] cursor-pointer"
                       aria-label="Limite de imagens"
                     />
-                    <span className="text-[10px] text-muted-foreground leading-none tabular-nums">{searchLimit} imgs</span>
+                    <span className="text-[10px] text-muted-foreground leading-none tabular-nums">
+                      {searchLimit} imgs
+                    </span>
                   </div>
-                  <button type="button" className="flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-base text-foreground hover:text-accent hover:bg-card transition-colors" onClick={handleRefresh} disabled={isProcessing || false}>
-                    <RefreshCw size={14} />
+                  <button
+                    type="button"
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-sm text-foreground hover:text-accent hover:bg-card transition-colors disabled:opacity-40"
+                    onClick={handleRefresh}
+                    disabled={isProcessing}
+                  >
+                    <RefreshCw size={14} className={isProcessing ? 'animate-spin' : ''} />
                     Atualizar
                   </button>
                   <button
                     type="button"
                     onClick={toggleQuality}
-                    className={`flex items-center px-2.5 py-1 rounded-sm text-base font-mono font-medium transition-colors ${quality === 'large' ? 'text-accent bg-accent/10' : 'text-muted-foreground hover:text-foreground hover:bg-card'}`}
+                    className={`flex items-center px-2.5 py-1 rounded-sm text-sm font-mono font-medium transition-colors ${
+                      quality === 'large'
+                        ? 'text-accent bg-accent/10'
+                        : 'text-muted-foreground hover:text-foreground hover:bg-card'
+                    }`}
                     title={quality === 'large' ? 'Qualidade alta (clique para SD)' : 'Qualidade baixa (clique para HD)'}
                   >
                     {quality === 'large' ? 'HD' : 'SD'}
@@ -650,128 +798,170 @@ export default function SearchPage() {
                 </div>
               </div>
             </div>
-            <div className="flex-1 p-3 md:p-4">
-              <Gallery artworks={displayWorks} onArtworkClick={handleLightboxOpen} quality={quality} />
-              {pagesQuery.hasNextPage && (
-                <div ref={loadMoreRef} className="h-12 flex items-center justify-center">
-                  {pagesQuery.isFetchingNextPage && (
-                    <span className="text-base text-muted-foreground">Carregando…</span>
-                  )}
+
+            {syncError && !isProcessing && (
+              <div className="mx-3 md:mx-4 mt-3 p-3 rounded-sm border border-destructive/30 bg-destructive/10 flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-start gap-2 text-sm text-foreground">
+                  <AlertCircle size={18} className="text-destructive shrink-0 mt-0.5" />
+                  <p>{syncError}</p>
                 </div>
-              )}
-            </div>
-          </div>
-        )}
+                <button
+                  type="button"
+                  onClick={handleRefresh}
+                  className="px-3 py-1.5 rounded-sm bg-accent text-accent-foreground text-sm font-medium hover:brightness-110 transition-all shrink-0"
+                >
+                  Tentar novamente
+                </button>
+              </div>
+            )}
 
-        {searchMutation.data?.artist && displayWorks.length === 0 && !isProcessing && (
-          <div className="flex-1 flex flex-col items-center justify-center px-4 gap-4">
-            <p className="text-base text-muted-foreground">Nenhuma obra encontrada para este artista.</p>
-            <div className="flex items-center gap-2">
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
-                multiple
-                className="hidden"
-                ref={fileInputRef}
-                onChange={handleFileUpload}
-              />
-              <button
-                type="button"
-                className="flex items-center gap-2 px-4 py-2 rounded-sm bg-accent text-accent-foreground hover:bg-accent/90 transition-colors"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploadMutation.isPending}
-                title="Formatos suportados: JPG, PNG, WEBP, GIF"
-              >
-                <Upload size={16} />
-                {uploadMutation.isPending ? 'Enviando...' : 'Fazer Upload Manual'}
-              </button>
-            </div>
-          </div>
-        )}
+            {isProcessing && !hasResults && (
+              <div className="max-w-full px-4 py-6">
+                <div className="flex flex-col items-center justify-center mb-8 mt-4">
+                  <div className="flex items-center gap-3 text-accent mb-2">
+                    <RefreshCw size={20} className="animate-spin" />
+                    <span className="text-lg font-display font-medium">Buscando obras…</span>
+                  </div>
+                  <p className="text-sm text-muted-foreground text-center">
+                    Isso pode levar alguns segundos dependendo da quantidade de imagens.
+                  </p>
+                </div>
+                <Skeleton count={8} />
+              </div>
+            )}
 
-        {activeSlug && displayWorks.length === 0 && !isProcessing && !searchMutation.data?.artist && (
-          <div className="flex-1 flex flex-col items-center justify-center px-4 gap-4">
-            <p className="text-base text-muted-foreground">Nenhuma obra encontrada para este artista.</p>
-            <div className="flex items-center gap-2">
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
-                multiple
-                className="hidden"
-                ref={fileInputRef}
-                onChange={handleFileUpload}
-              />
-              <button
-                type="button"
-                className="flex items-center gap-2 px-4 py-2 rounded-sm bg-accent text-accent-foreground hover:bg-accent/90 transition-colors"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploadMutation.isPending}
-                title="Formatos suportados: JPG, PNG, WEBP, GIF"
-              >
-                <Upload size={16} />
-                {uploadMutation.isPending ? 'Enviando...' : 'Fazer Upload Manual'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {!displayWorks.length && !isProcessing && !searchMutation.isError && !dedupSuggestion && !searchMutation.data?.artist && !activeSlug && (
-          <div className="flex-1 flex flex-col px-4 py-4 max-w-6xl mx-auto w-full relative">
-            {artistsList.length > 0 ? (
-              <>
-                {recents.length > 0 && (
-                  <div className="flex items-center gap-2 mb-4 flex-wrap">
-                    <Clock size={13} className="text-muted-foreground shrink-0" aria-label="Pesquisas recentes" />
-                    {recents.map((r) => (
-                      <span key={r} className="flex items-center gap-1 pl-3 pr-1 py-0.5 rounded-full bg-card border border-border/50 text-xs text-foreground">
-                        <button
-                          type="button"
-                          className="hover:text-accent transition-colors"
-                          onClick={() => { setQuery(r); searchMutation.mutate({ artist: r, limit: searchLimit }) }}
-                        >
-                          {r}
-                        </button>
-                        <button
-                          type="button"
-                          className="p-0.5 text-muted-foreground hover:text-foreground transition-colors"
-                          onClick={() => removeSearch(r)}
-                          aria-label={`Remover ${r}`}
-                        >
-                          <X size={11} />
-                        </button>
-                      </span>
-                    ))}
+            {hasResults && (
+              <div className="flex-1 p-3 md:p-4">
+                <Gallery artworks={displayWorks} onArtworkClick={handleLightboxOpen} quality={quality} />
+                {pagesQuery.hasNextPage && (
+                  <div ref={loadMoreRef} className="h-12 flex items-center justify-center">
+                    {pagesQuery.isFetchingNextPage && (
+                      <span className="text-sm text-muted-foreground">Carregando…</span>
+                    )}
                   </div>
                 )}
-                <div className="absolute top-4 right-4 z-10">
-                  <div className="flex items-center text-[11px] text-muted-foreground bg-card/40 backdrop-blur-sm p-0.5 rounded-sm border border-border/30 shadow-sm">
-                    <button 
+              </div>
+            )}
+
+            {!hasResults && !isProcessing && (
+              <div className="flex-1 flex flex-col items-center justify-center px-4 py-16 gap-4">
+                <p className="text-base text-muted-foreground text-center">
+                  Nenhuma obra encontrada para este artista.
+                </p>
+                <div className="flex items-center gap-2 flex-wrap justify-center">
+                  <button
+                    type="button"
+                    className="flex items-center gap-2 px-4 py-2 rounded-sm border border-border text-foreground hover:bg-card transition-colors"
+                    onClick={handleRefresh}
+                  >
+                    <RefreshCw size={16} />
+                    Tentar novamente
+                  </button>
+                  <button
+                    type="button"
+                    className="flex items-center gap-2 px-4 py-2 rounded-sm bg-accent text-accent-foreground hover:brightness-110 transition-all"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploadMutation.isPending}
+                    title="Formatos suportados: JPG, PNG, WEBP, GIF"
+                  >
+                    <Upload size={16} />
+                    {uploadMutation.isPending ? 'Enviando...' : 'Fazer Upload Manual'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {searchMutation.isPending && !activeSlug && (
+          <div className="max-w-full px-4 py-6">
+            <div className="flex flex-col items-center justify-center mb-8 mt-4">
+              <div className="flex items-center gap-3 text-accent mb-2">
+                <RefreshCw size={20} className="animate-spin" />
+                <span className="text-lg font-display font-medium">Buscando obras…</span>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Isso pode levar alguns segundos dependendo da quantidade de imagens.
+              </p>
+            </div>
+            <Skeleton count={8} />
+          </div>
+        )}
+
+        {showHome && (
+          <div className="flex-1 flex flex-col px-4 py-4 max-w-6xl mx-auto w-full">
+            {artistsList.length > 0 ? (
+              <>
+                <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {recents.length > 0 && (
+                      <>
+                        <Clock size={13} className="text-muted-foreground shrink-0" aria-label="Pesquisas recentes" />
+                        {recents.map((r) => (
+                          <span
+                            key={r}
+                            className="flex items-center gap-1 pl-3 pr-1 py-0.5 rounded-full bg-card border border-border/50 text-xs text-foreground"
+                          >
+                            <button
+                              type="button"
+                              className="hover:text-accent transition-colors"
+                              onClick={() => {
+                                setQuery(r)
+                                setPendingSearch(r)
+                                searchMutation.mutate({ artist: r, limit: searchLimit })
+                              }}
+                            >
+                              {r}
+                            </button>
+                            <button
+                              type="button"
+                              className="p-0.5 text-muted-foreground hover:text-foreground transition-colors"
+                              onClick={() => removeSearch(r)}
+                              aria-label={`Remover ${r}`}
+                            >
+                              <X size={11} />
+                            </button>
+                          </span>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                  <div className="flex items-center text-[11px] text-muted-foreground bg-card/40 backdrop-blur-sm p-0.5 rounded-sm border border-border/30 shadow-sm ml-auto">
+                    <button
                       type="button"
                       onClick={() => setArtistSort('recent')}
-                      className={`px-2 py-0.5 rounded-sm transition-colors ${artistSort === 'recent' ? 'bg-background text-foreground shadow-sm' : 'hover:text-foreground'}`}
+                      className={`px-2 py-0.5 rounded-sm transition-colors ${
+                        artistSort === 'recent'
+                          ? 'bg-background text-foreground shadow-sm'
+                          : 'hover:text-foreground'
+                      }`}
                     >
                       Recentes
                     </button>
-                    <button 
+                    <button
                       type="button"
                       onClick={() => setArtistSort('alphabetical')}
-                      className={`px-2 py-0.5 rounded-sm transition-colors ${artistSort === 'alphabetical' ? 'bg-background text-foreground shadow-sm' : 'hover:text-foreground'}`}
+                      className={`px-2 py-0.5 rounded-sm transition-colors ${
+                        artistSort === 'alphabetical'
+                          ? 'bg-background text-foreground shadow-sm'
+                          : 'hover:text-foreground'
+                      }`}
                     >
                       A-Z
                     </button>
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mt-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
                   {[...artistsList]
                     .sort((a, b) => {
                       if (artistSort === 'alphabetical') {
                         return a.canonical_name.localeCompare(b.canonical_name)
                       }
-                      // Default is 'recent', which is how the backend returns them
                       return 0
                     })
                     .map((artist) => {
                       const previews = artist.artworks?.slice(0, 4) || []
+                      const count = artist.artworks?.length || 0
                       return (
                         <button
                           key={artist.slug}
@@ -779,59 +969,94 @@ export default function SearchPage() {
                           onClick={() => handleArtistClick(artist.slug, artist.canonical_name)}
                           className="group text-left bg-card/30 border border-border/30 rounded-sm overflow-hidden hover:bg-card/60 transition-colors relative"
                         >
-                      <div className="aspect-[4/3] p-2 grid grid-cols-2 gap-1 bg-background/50">
-                        {previews.map((art) => (
-                          <div key={art.id} className="relative overflow-hidden rounded-[2px] bg-card">
-                            <img
-                              src={`/images/${art.image_thumb}`}
-                              alt=""
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                            />
+                          <div className="aspect-[4/3] p-2 grid grid-cols-2 gap-1 bg-background/50">
+                            {previews.map((art) => (
+                              <div key={art.id} className="relative overflow-hidden rounded-[2px] bg-card">
+                                <img
+                                  src={`/images/${art.image_thumb}`}
+                                  alt=""
+                                  loading="lazy"
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                                />
+                              </div>
+                            ))}
+                            {previews.length === 0 && (
+                              <div className="col-span-2 row-span-2 flex items-center justify-center text-muted-foreground/40 text-sm">
+                                {artist.sync_status === 'processing'
+                                  ? 'Buscando…'
+                                  : artist.sync_status === 'error'
+                                    ? 'Erro na busca'
+                                    : 'Sem imagens'}
+                              </div>
+                            )}
                           </div>
-                        ))}
-                        {previews.length === 0 && (
-                          <div className="col-span-2 row-span-2 flex items-center justify-center text-muted-foreground/30">
-                            Sem imagens
+                          <div className="p-3 border-t border-border/30">
+                            <h3 className="font-display font-semibold text-lg text-foreground truncate flex items-center gap-2">
+                              {artist.sync_status === 'processing' && (
+                                <RefreshCw size={12} className="animate-spin text-accent shrink-0" />
+                              )}
+                              {artist.sync_status === 'error' && (
+                                <AlertTriangle size={14} className="text-destructive shrink-0" />
+                              )}
+                              <span className="truncate">{artist.canonical_name}</span>
+                            </h3>
+                            <p className="text-sm text-muted-foreground mt-0.5">
+                              {count} obra{count !== 1 ? 's' : ''}
+                            </p>
                           </div>
-                        )}
-                      </div>
-                      <div className="p-3 border-t border-border/30">
-                        <h3 className="font-display font-semibold text-lg text-foreground truncate flex items-center gap-2">
-                          {artist.sync_status === 'processing' && (
-                            <RefreshCw size={12} className="animate-spin text-accent shrink-0" />
-                          )}
-                          {artist.canonical_name}
-                        </h3>
-                        <p className="text-sm text-muted-foreground mt-0.5">
-                          {artist.artworks?.length || 0} obras
-                        </p>
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
+                        </button>
+                      )
+                    })}
+                </div>
               </>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center mt-12">
-                <div className="w-24 h-24 mb-6 rounded-full bg-card/50 flex items-center justify-center border border-border/20">
-                  <SearchIcon size={32} className="text-muted-foreground/50" />
+                <div className="w-20 h-20 mb-6 rounded-full bg-card/50 flex items-center justify-center border border-border/20">
+                  <SearchIcon size={28} className="text-muted-foreground/50" />
                 </div>
-                <h2 className="text-xl font-display font-semibold text-foreground mb-2">
+                <h2 className="text-2xl font-display font-semibold text-foreground mb-2 text-center">
                   Seu catálogo de referências
                 </h2>
-                <p className="text-base text-muted-foreground text-center max-w-md">
+                <p className="text-base text-muted-foreground text-center max-w-md mb-6">
                   Busque pelo nome de um artista para baixar suas obras e criar sua galeria pessoal.
                 </p>
+                <form onSubmit={handleSubmit} className="w-full max-w-md flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <SearchIcon size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      type="text"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Ex: Egon Schiele, Ludovic Dubois…"
+                      className="w-full h-11 pl-9 pr-3 text-base rounded-sm border border-border bg-card text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-accent focus:border-accent"
+                      disabled={searchMutation.isPending}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!query.trim() || searchMutation.isPending}
+                    className="shrink-0 h-11 px-4 rounded-sm bg-accent text-accent-foreground text-sm font-medium hover:brightness-110 disabled:opacity-40 transition-all"
+                  >
+                    Buscar
+                  </button>
+                </form>
                 {recents.length > 0 && (
                   <div className="mt-6 flex flex-col items-center gap-2">
                     <Clock size={14} className="text-muted-foreground" aria-label="Pesquisas recentes" />
                     <div className="flex flex-wrap justify-center gap-2">
                       {recents.map((r) => (
-                        <span key={r} className="flex items-center gap-1 pl-3 pr-1 py-1 rounded-full bg-card border border-border/50 text-sm text-foreground">
+                        <span
+                          key={r}
+                          className="flex items-center gap-1 pl-3 pr-1 py-1 rounded-full bg-card border border-border/50 text-sm text-foreground"
+                        >
                           <button
                             type="button"
                             className="hover:text-accent transition-colors"
-                            onClick={() => { setQuery(r); searchMutation.mutate({ artist: r, limit: searchLimit }) }}
+                            onClick={() => {
+                              setQuery(r)
+                              setPendingSearch(r)
+                              searchMutation.mutate({ artist: r, limit: searchLimit })
+                            }}
                           >
                             {r}
                           </button>
@@ -861,12 +1086,8 @@ export default function SearchPage() {
         onClose={handleLightboxClose}
         onNavigate={handleLightboxNavigate}
         onAddToCollection={handleAddToCollection}
-        onDelete={(artwork) => {
-          setDeleteArtworkTarget(artwork)
-        }}
-        onTogglePin={(artwork) => {
-          togglePinMutation.mutate(artwork.id)
-        }}
+        onDelete={(artwork) => setDeleteArtworkTarget(artwork)}
+        onTogglePin={(artwork) => togglePinMutation.mutate(artwork.id)}
       />
 
       <ConfirmDialog
@@ -884,58 +1105,24 @@ export default function SearchPage() {
         onCancel={() => setDeleteArtworkTarget(null)}
       />
 
-      {collectionTarget && (
-        <div className="fixed inset-0 z-[400] flex items-center justify-center bg-background/80 backdrop-blur-sm" onClick={() => setCollectionTarget(null)}>
-          <div className="bg-card border border-border rounded-sm p-5 max-w-sm w-full mx-4 shadow-lg" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-display font-semibold text-lg text-foreground mb-3">Gerenciar coleções</h3>
-            {collections.length > 0 && (
-              <ul className="space-y-1 mb-3 max-h-48 overflow-y-auto">
-                {collections.map((c) => {
-                  const isAlreadyIn = c.items.some(item => item.artwork_id === collectionTarget.id)
-                  return (
-                    <li key={c.id}>
-                      <button 
-                        type="button" 
-                        className={`w-full text-left px-3 py-2 rounded-sm text-base transition-colors flex items-center justify-between ${
-                          isAlreadyIn 
-                            ? 'text-accent bg-accent/10 hover:bg-accent/20' 
-                            : 'text-muted-foreground hover:text-foreground hover:bg-card/50'
-                        }`} 
-                        onClick={() => {
-                          if (isAlreadyIn) {
-                            removeColMutation.mutate({ colId: c.id, artworkId: collectionTarget.id })
-                          } else {
-                            addColMutation.mutate({ colId: c.id, artworkId: collectionTarget.id })
-                          }
-                        }}
-                      >
-                        <div className="flex items-center gap-2">
-                          <Bookmark size={14} className={isAlreadyIn ? 'fill-current' : ''} />
-                          {c.name}
-                        </div>
-                        {isAlreadyIn && <span className="text-xs font-medium">Remover</span>}
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-            <div className="flex gap-2">
-              <input type="text" value={newColName} onChange={(e) => setNewColName(e.target.value)} placeholder="Nova coleção…" className="flex-1 px-3 py-1.5 rounded-sm border border-border bg-card text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-accent" />
-              <button type="button" disabled={!newColName.trim() || createColMutation.isPending} className="shrink-0 px-3 py-1.5 rounded-sm text-base font-medium bg-accent text-primary-foreground hover:bg-accent disabled:opacity-40 transition-colors" onClick={() => createColMutation.mutate(newColName.trim())}>
-                <Plus size={14} />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <CollectionModal
+        artwork={collectionTarget}
+        collections={collections}
+        onClose={() => setCollectionTarget(null)}
+        onAdd={(colId, artworkId) => addColMutation.mutate({ colId, artworkId })}
+        onRemove={(colId, artworkId) => removeColMutation.mutate({ colId, artworkId })}
+        onCreate={(name) => createColMutation.mutate(name)}
+        isCreating={createColMutation.isPending}
+      />
 
       <ConfirmDialog
         open={deleteTarget !== null}
         title={`Excluir ${deleteTarget?.name}?`}
         message={`${deleteTarget?.name} e suas ${deleteTarget?.count} obras serão removidos permanentemente. Esta ação é irreversível.`}
         confirmLabel="Excluir"
-        onConfirm={() => { if (deleteTarget) deleteMutation.mutate(deleteTarget.slug) }}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.slug)
+        }}
         onCancel={() => setDeleteTarget(null)}
       />
 
@@ -953,9 +1140,10 @@ export default function SearchPage() {
 
       <ConfirmDialog
         open={errorAlert !== null}
-        title="Erro"
+        title="Aviso"
         message={errorAlert || ''}
         confirmLabel="OK"
+        variant="default"
         onConfirm={() => setErrorAlert(null)}
       />
 

@@ -14,7 +14,7 @@ class SerpAPIProvider(ImageSearchProvider):
     def __init__(self, api_key: str):
         self._key = api_key
 
-    async def search(self, query: str, limit: int = 30) -> list[ImageResult]:
+    async def search(self, query: str, limit: int = 30, start_offset: int = 0) -> list[ImageResult]:
         params: dict[str, Any] = {
             "engine": "google_images",
             "q": f"{query} art",

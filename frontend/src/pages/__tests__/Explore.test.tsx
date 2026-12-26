@@ -9,6 +9,7 @@ const mockExploreArtworks = vi.fn()
 const mockListCollections = vi.fn()
 const mockAddToCollection = vi.fn()
 const mockRemoveFromCollection = vi.fn()
+const mockCreateCollection = vi.fn()
 const mockTogglePinArtwork = vi.fn()
 const mockDeleteArtwork = vi.fn()
 
@@ -25,6 +26,7 @@ vi.mock('@/api/artworks', () => ({
   listCollections: () => mockListCollections(),
   addToCollection: (...args: unknown[]) => mockAddToCollection(...args),
   removeFromCollection: (...args: unknown[]) => mockRemoveFromCollection(...args),
+  createCollection: (name: string) => mockCreateCollection(name),
   togglePinArtwork: (id: string) => mockTogglePinArtwork(id),
   deleteArtwork: (id: string) => mockDeleteArtwork(id),
 }))
@@ -227,8 +229,10 @@ describe('ExplorePage', () => {
     })
   })
 
-  it('shows criar nova coleção link in collection modal', async () => {
+  it('creates a new collection inline from collection modal', async () => {
     mockListCollections.mockResolvedValue([])
+    mockCreateCollection.mockResolvedValue({ id: 'new-c', name: 'Estudos', user_id: 'u1', created_at: '2024-01-01', items: [] })
+    mockAddToCollection.mockResolvedValue({ id: 'item1' })
     mockExploreArtworks.mockResolvedValue(onePage)
     renderWithQuery(<ExplorePage />)
     await waitFor(() => expect(screen.getByRole('img')).toBeInTheDocument())
@@ -236,11 +240,12 @@ describe('ExplorePage', () => {
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
     const { within } = await import('@testing-library/react')
     fireEvent.click(within(screen.getByRole('dialog')).getByText('Coleções'))
-    await waitFor(() => expect(screen.getByText('Criar nova coleção')).toBeInTheDocument())
-    // Click the link to navigate and close modal
-    fireEvent.click(screen.getByText('Criar nova coleção'))
+    await waitFor(() => expect(screen.getByPlaceholderText('Nova coleção…')).toBeInTheDocument())
+    fireEvent.change(screen.getByPlaceholderText('Nova coleção…'), { target: { value: 'Estudos' } })
+    fireEvent.click(screen.getByLabelText('Criar coleção'))
     await waitFor(() => {
-      expect(screen.queryByText('Gerenciar coleções')).toBeNull()
+      expect(mockCreateCollection).toHaveBeenCalledWith('Estudos')
+      expect(mockAddToCollection).toHaveBeenCalledWith('new-c', 'a1')
     })
   })
 

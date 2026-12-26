@@ -113,7 +113,7 @@ describe('RegisterWithInvitePage', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText('Código inválido ou já utilizado'),
+        screen.getByText('Código-convite inválido.'),
       ).toBeInTheDocument()
     })
   })

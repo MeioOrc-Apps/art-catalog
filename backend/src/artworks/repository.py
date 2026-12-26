@@ -50,7 +50,7 @@ class ArtworkRepository:
         result = await self._session.execute(
             select(Artist)
             .options(selectinload(Artist.artworks))
-            .order_by(Artist.last_searched_at.desc())
+            .order_by(Artist.last_searched_at.desc().nulls_last(), Artist.created_at.desc())
         )
         all_artists = list(result.unique().scalars().all())
         for a in all_artists:
@@ -131,7 +131,7 @@ class ArtworkRepository:
         result = await self._session.execute(
             select(Artist)
             .options(selectinload(Artist.artworks))
-            .order_by(Artist.last_searched_at.desc())
+            .order_by(Artist.last_searched_at.desc().nulls_last(), Artist.created_at.desc())
         )
         artists = list(result.unique().scalars().all())
         for a in artists:
@@ -185,16 +185,28 @@ class ArtworkRepository:
         if artwork is None:
             return False
 
-        if artwork.image_original:
+        base_dir = Path(images_dir).resolve()
+        candidate_dirs: set[Path] = set()
+        for rel in (artwork.image_original, artwork.image_large, artwork.image_thumb):
+            if not rel:
+                continue
             try:
-                # image_original is like "artist_slug/hash/file.jpg"
-                # we want to delete the hash folder
-                file_path = Path(images_dir) / artwork.image_original
-                hash_dir = file_path.parent
-                if hash_dir.exists() and hash_dir.name != artwork.artist_id: # basic safety check
-                    shutil.rmtree(hash_dir)
+                file_path = (base_dir / rel).resolve()
+                if not file_path.is_relative_to(base_dir):
+                    continue
+                if file_path.is_file():
+                    file_path.unlink()
+                    candidate_dirs.add(file_path.parent)
             except OSError as e:
-                logger.warning("failed to delete image dir for artwork %s: %s", artwork_id, e)
+                logger.warning("failed to delete image file %s for artwork %s: %s", rel, artwork_id, e)
+
+        # Remove apenas se o diretório bucket ficar vazio (nunca apaga obras irmãs)
+        for parent_dir in candidate_dirs:
+            try:
+                if parent_dir != base_dir and parent_dir.is_dir():
+                    parent_dir.rmdir()
+            except OSError:
+                pass
 
         await self._session.delete(artwork)
         return True
@@ -221,13 +233,14 @@ class ArtworkRepository:
         if artist is None:
             return False
 
-        artist_dir = Path(images_dir) / slug
-        if artist_dir.exists():
+        base_dir = Path(images_dir).resolve()
+        artist_dir = (base_dir / slug).resolve()
+        if artist_dir.is_relative_to(base_dir) and artist_dir != base_dir and artist_dir.exists():
             try:
                 shutil.rmtree(artist_dir)
             except OSError as e:
                 logger.warning("failed to delete image dir %s: %s", artist_dir, e)
 
         await self._session.delete(artist)
-        await self._session.commit()
+        await self._session.flush()
         return True

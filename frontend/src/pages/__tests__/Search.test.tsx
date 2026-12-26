@@ -485,4 +485,72 @@ describe('SearchPage', () => {
       expect(mockDeleteArtist).toHaveBeenCalledWith('dali')
     })
   })
+
+  it('shows sync_error banner and retry button when artist sync fails', async () => {
+    mockListArtists.mockResolvedValue([
+      {
+        id: '1',
+        slug: 'ludovic-dubois',
+        canonical_name: 'Ludovic Dubois',
+        last_searched_at: '2024-01-01',
+        artworks: [],
+        sync_status: 'error',
+        sync_error: 'Chave da Brave API inválida ou sem permissão.',
+      },
+    ])
+    mockGetArtist.mockResolvedValue({
+      id: '1',
+      slug: 'ludovic-dubois',
+      canonical_name: 'Ludovic Dubois',
+      last_searched_at: '2024-01-01',
+      sync_status: 'error',
+      sync_error: 'Chave da Brave API inválida ou sem permissão.',
+      created_at: '2024-01-01',
+      artworks: [],
+      total: 0,
+      limit: 30,
+      offset: 0,
+    })
+
+    renderWithQuery(<SearchPage />)
+    await waitFor(() => expect(screen.getByText('Ludovic Dubois')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('Ludovic Dubois'))
+
+    await waitFor(() => {
+      expect(screen.getByText('Chave da Brave API inválida ou sem permissão.')).toBeInTheDocument()
+      expect(screen.getByLabelText('Voltar para o acervo')).toBeInTheDocument()
+      expect(screen.getByTitle('Excluir Artista')).toBeInTheDocument()
+    })
+  })
+
+  it('reads initial artist slug from URL query param', async () => {
+    mockGetArtist.mockResolvedValue({
+      id: '1',
+      slug: 'egon-schiele',
+      canonical_name: 'Egon Schiele',
+      last_searched_at: '2024-01-01',
+      sync_status: 'ready',
+      created_at: '2024-01-01',
+      artworks: [],
+      total: 0,
+      limit: 30,
+      offset: 0,
+    })
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/?artist=egon-schiele']}>
+          <SearchPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+
+    await waitFor(() => {
+      expect(mockGetArtist).toHaveBeenCalledWith('egon-schiele', expect.anything())
+      expect(screen.getByText('Egon Schiele')).toBeInTheDocument()
+    })
+  })
 })

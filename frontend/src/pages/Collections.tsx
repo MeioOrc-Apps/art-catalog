@@ -9,12 +9,14 @@ import {
   createCollection,
   deleteCollection,
 } from '@/api/artworks'
+import ConfirmDialog from '@/components/ConfirmDialog'
 
 export default function CollectionsPage() {
   const { user } = useAuthStore()
   const logout = useLogout()
   const [name, setName] = useState('')
   const [creating, setCreating] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null)
   const queryClient = useQueryClient()
 
   const { data: collections = [], isLoading } = useQuery({
@@ -33,7 +35,10 @@ export default function CollectionsPage() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteCollection(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['collections'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['collections'] })
+      setDeleteTarget(null)
+    },
   })
 
   const handleCreate = (e: React.FormEvent) => {
@@ -202,8 +207,8 @@ export default function CollectionsPage() {
                   </Link>
                   <button
                     type="button"
-                    className="absolute top-2 right-2 p-1.5 rounded-sm bg-background/80 text-muted-foreground hover:text-destructive hover:bg-background transition-colors opacity-0 group-hover:opacity-100"
-                    onClick={() => deleteMutation.mutate(c.id)}
+                    className="absolute top-2 right-2 p-1.5 rounded-sm bg-background/80 text-muted-foreground hover:text-destructive hover:bg-background transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                    onClick={() => setDeleteTarget({ id: c.id, name: c.name })}
                     aria-label={`Excluir ${c.name}`}
                   >
                     <Trash2 size={14} />
@@ -214,6 +219,17 @@ export default function CollectionsPage() {
           </div>
         )}
       </main>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={`Excluir ${deleteTarget?.name}?`}
+        message="A coleção será removida permanentemente. As obras continuarão no seu acervo."
+        confirmLabel="Excluir"
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id)
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   )
 }

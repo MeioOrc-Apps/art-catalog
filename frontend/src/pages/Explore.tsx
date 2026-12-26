@@ -2,10 +2,21 @@ import { useState, useCallback, useRef, useEffect } from 'react'
 import { useInfiniteQuery, useMutation, useQueryClient, useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Compass, FolderOpen, ShieldAlert, LogOut } from 'lucide-react'
-import { exploreArtworks, addToCollection, removeFromCollection, listCollections, togglePinArtwork, deleteArtwork } from '@/api/artworks'
+import {
+  exploreArtworks,
+  addToCollection,
+  removeFromCollection,
+  createCollection,
+  listCollections,
+  togglePinArtwork,
+  deleteArtwork,
+} from '@/api/artworks'
 import Gallery from '@/components/Gallery'
 import Lightbox from '@/components/Lightbox'
 import ConfirmDialog from '@/components/ConfirmDialog'
+import CollectionModal from '@/components/CollectionModal'
+import Skeleton from '@/components/Skeleton'
+import Toast from '@/components/Toast'
 import type { Artwork } from '@/types/artwork'
 import { useLogout } from '@/hooks/useAuth'
 import { useAuthStore } from '@/stores/authStore'
@@ -30,7 +41,8 @@ export default function ExplorePage() {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
   const [collectionTarget, setCollectionTarget] = useState<Artwork | null>(null)
   const [deleteArtworkTarget, setDeleteArtworkTarget] = useState<Artwork | null>(null)
-  
+  const [toastMessage, setToastMessage] = useState<string | null>(null)
+
   const queryClient = useQueryClient()
   const logout = useLogout()
   const { user } = useAuthStore()
@@ -57,21 +69,38 @@ export default function ExplorePage() {
   const addColMutation = useMutation({
     mutationFn: ({ colId, artworkId }: { colId: string; artworkId: string }) =>
       addToCollection(colId, artworkId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['collections'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['collections'] })
+      setToastMessage('Obra adicionada à coleção')
+    },
   })
 
   const removeColMutation = useMutation({
     mutationFn: ({ colId, artworkId }: { colId: string; artworkId: string }) =>
       removeFromCollection(colId, artworkId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['collections'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['collections'] })
+      setToastMessage('Obra removida da coleção')
+    },
+  })
+
+  const createColMutation = useMutation({
+    mutationFn: (name: string) => createCollection(name),
+    onSuccess: (col) => {
+      queryClient.invalidateQueries({ queryKey: ['collections'] })
+      if (collectionTarget) {
+        addColMutation.mutate({ colId: col.id, artworkId: collectionTarget.id })
+      }
+    },
   })
 
   const togglePinMutation = useMutation({
     mutationFn: (id: string) => togglePinArtwork(id),
-    onSuccess: () => {
+    onSuccess: (artwork) => {
       queryClient.invalidateQueries({ queryKey: ['explore'] })
       queryClient.invalidateQueries({ queryKey: ['artist-pages'] })
       queryClient.invalidateQueries({ queryKey: ['artists'] })
+      setToastMessage(artwork.is_pinned ? 'Obra fixada no topo' : 'Obra desafixada')
     },
   })
 
@@ -81,6 +110,7 @@ export default function ExplorePage() {
       queryClient.invalidateQueries({ queryKey: ['explore'] })
       queryClient.invalidateQueries({ queryKey: ['artist-pages'] })
       queryClient.invalidateQueries({ queryKey: ['artists'] })
+      setToastMessage('Obra removida do acervo')
     },
   })
 
@@ -100,20 +130,21 @@ export default function ExplorePage() {
     setCollectionTarget(artwork)
   }, [])
 
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = pagesQuery
   useEffect(() => {
     const el = loadMoreRef.current
     if (!el) return
     const obs = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting && pagesQuery.hasNextPage && !pagesQuery.isFetchingNextPage) {
-          pagesQuery.fetchNextPage()
+        if (entry.isIntersecting && hasNextPage && !isFetchingNextPage) {
+          fetchNextPage()
         }
       },
       { rootMargin: '200px' }
     )
     obs.observe(el)
     return () => obs.disconnect()
-  }, [pagesQuery])
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
 
   const allArtworks: Artwork[] = pagesQuery.data?.pages.flatMap((p) => p.artworks) ?? []
 
@@ -182,8 +213,8 @@ export default function ExplorePage() {
             <button
               onClick={() => setActiveColor(null)}
               className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition-colors border ${
-                activeColor === null 
-                  ? 'bg-foreground text-background border-foreground' 
+                activeColor === null
+                  ? 'bg-foreground text-background border-foreground'
                   : 'bg-card border-border/50 text-muted-foreground hover:text-foreground hover:border-border'
               }`}
             >
@@ -194,14 +225,14 @@ export default function ExplorePage() {
                 key={c.hex}
                 onClick={() => setActiveColor(c.hex)}
                 className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-all border ${
-                  activeColor === c.hex 
-                    ? 'bg-card border-accent text-foreground shadow-[0_0_10px_rgba(212,165,116,0.15)]' 
+                  activeColor === c.hex
+                    ? 'bg-card border-accent text-foreground shadow-[0_0_10px_rgba(212,165,116,0.15)]'
                     : 'bg-card/50 border-border/30 text-muted-foreground hover:bg-card hover:border-border/50'
                 }`}
               >
-                <span 
-                  className="w-3 h-3 rounded-full border border-border/50 shadow-sm" 
-                  style={{ backgroundColor: `#${c.hex}` }} 
+                <span
+                  className="w-3 h-3 rounded-full border border-border/50 shadow-sm"
+                  style={{ backgroundColor: `#${c.hex}` }}
                 />
                 {c.name}
               </button>
@@ -211,9 +242,7 @@ export default function ExplorePage() {
 
         <div className="flex-1 p-3 md:p-4 max-w-[2000px] mx-auto w-full">
           {pagesQuery.isLoading ? (
-            <div className="flex items-center justify-center py-20">
-              <span className="text-muted-foreground">Carregando catálogo...</span>
-            </div>
+            <Skeleton count={8} />
           ) : allArtworks.length > 0 ? (
             <>
               <Gallery artworks={allArtworks} onArtworkClick={handleLightboxOpen} quality={quality} />
@@ -232,9 +261,9 @@ export default function ExplorePage() {
                 Nenhuma obra encontrada
               </h2>
               <p className="text-muted-foreground">
-                {activeColor 
-                  ? "Não encontramos obras com essa cor predominante."
-                  : "Seu catálogo está vazio. Busque por artistas na página inicial."}
+                {activeColor
+                  ? 'Não encontramos obras com essa cor predominante.'
+                  : 'Seu catálogo está vazio. Busque por artistas na página inicial.'}
               </p>
             </div>
           )}
@@ -267,52 +296,17 @@ export default function ExplorePage() {
         onCancel={() => setDeleteArtworkTarget(null)}
       />
 
-      {collectionTarget && (
-        <div className="fixed inset-0 z-[400] flex items-center justify-center bg-background/80 backdrop-blur-sm" onClick={() => setCollectionTarget(null)}>
-          <div className="bg-card border border-border rounded-sm p-5 max-w-sm w-full mx-4 shadow-lg" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-display font-semibold text-lg text-foreground mb-3">Gerenciar coleções</h3>
-            {collections.length > 0 && (
-              <ul className="space-y-1 mb-3 max-h-48 overflow-y-auto">
-                {collections.map((c) => {
-                  const isAlreadyIn = c.items.some(item => item.artwork_id === collectionTarget.id)
-                  return (
-                    <li key={c.id}>
-                      <button 
-                        type="button" 
-                        className={`w-full text-left px-3 py-2 rounded-sm text-base transition-colors flex items-center justify-between ${
-                          isAlreadyIn 
-                            ? 'text-accent bg-accent/10 hover:bg-accent/20' 
-                            : 'text-muted-foreground hover:text-foreground hover:bg-card/50'
-                        }`} 
-                        onClick={() => {
-                          if (isAlreadyIn) {
-                            removeColMutation.mutate({ colId: c.id, artworkId: collectionTarget.id })
-                          } else {
-                            addColMutation.mutate({ colId: c.id, artworkId: collectionTarget.id })
-                          }
-                        }}
-                      >
-                        <div className="flex items-center gap-2">
-                          <FolderOpen size={14} className={isAlreadyIn ? 'fill-current' : ''} />
-                          {c.name}
-                        </div>
-                        {isAlreadyIn && <span className="text-xs font-medium">Remover</span>}
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-            <Link
-              to="/collections"
-              className="block w-full text-center py-2 text-sm text-accent hover:underline"
-              onClick={() => setCollectionTarget(null)}
-            >
-              Criar nova coleção
-            </Link>
-          </div>
-        </div>
-      )}
+      <CollectionModal
+        artwork={collectionTarget}
+        collections={collections}
+        onClose={() => setCollectionTarget(null)}
+        onAdd={(colId, artworkId) => addColMutation.mutate({ colId, artworkId })}
+        onRemove={(colId, artworkId) => removeColMutation.mutate({ colId, artworkId })}
+        onCreate={(name) => createColMutation.mutate(name)}
+        isCreating={createColMutation.isPending}
+      />
+
+      <Toast message={toastMessage} onDone={() => setToastMessage(null)} />
     </div>
   )
 }
